@@ -398,6 +398,7 @@ async function planView(cid, name) {
             <button class="small ghost" data-q="ret">Returns 2% lower</button>
             <button class="small ghost" data-q="lower">Lower return scenario</button>
             <button class="small ghost" data-q="upper">Upper return scenario</button></p>
+          <div id="scUpd"></div>
           <p id="msg" class="muted"></p>
           <p class="muted" style="font-size:12px">Saved versions: ${versions.map((v) => `v${v.version} ${esc(v.saved_at.slice(0, 10))}${v.note ? " – " + esc(v.note) : ""}`).join("; ")}</p>
         </div>
@@ -678,9 +679,38 @@ async function planView(cid, name) {
   // Saving.
   const msg = (t) => (document.getElementById("msg").textContent = t);
   async function saveAs(p, note) { await api(`/api/clients/${cid}/plans`, { body: { plan: p, note } }); }
+  async function saveBaseline(p, note, scenarios) {
+    const r = await api(`/api/clients/${cid}/plans`, { body: { plan: p, note, update_scenarios: scenarios } });
+    if (r.updated_scenarios?.length) sessionStorage.setItem("scUpdated", r.updated_scenarios.join(", "));
+    location.reload();
+  }
   document.getElementById("save").onclick = async () => {
-    try { const p = effectivePlan(); p.name = name; await saveAs(p, document.getElementById("note").value); location.reload(); } catch (e) { msg(e.message); }
+    try {
+      const p = effectivePlan(); p.name = name; const note = document.getElementById("note").value;
+      if (name !== "Baseline" || client.plans.length < 2) { await saveAs(p, note); location.reload(); return; }
+      // The Baseline has clones: show what changed and let the adviser choose which clones take it.
+      const pv = await api(`/api/clients/${cid}/baseline-changes`, { body: { plan: p } });
+      const usable = pv.scenarios.filter((s) => s.applies.length);
+      if (!pv.changes.length || !usable.length) { await saveAs(p, note); location.reload(); return; }
+      const box = document.getElementById("scUpd");
+      box.innerHTML = `<div class="warn" style="background:var(--panel);color:inherit;border:1px solid var(--line)">
+        <b>You've changed the Baseline.</b> Your scenarios are copies made earlier, so they don't have these changes yet:
+        <ul>${pv.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+        <p style="margin:8px 0 4px">Tick the scenarios to update. A scenario keeps anything it had changed itself.</p>
+        ${pv.scenarios.map((s, i) => `<label style="display:block;margin:4px 0"><input type="checkbox" data-sc="${i}" ${s.applies.length ? "" : "disabled"}>
+          <b>${esc(s.name)}</b>${s.applies.length ? "" : " – nothing to update"}
+          ${s.kept.length ? `<span class="muted" style="font-size:12px"><br>Keeps its own ${s.kept.map((k) => esc(k.replace(/^Client: /, ""))).join("; ")}</span>` : ""}</label>`).join("")}
+        <p style="margin-top:10px"><button id="scYes">Save and update ticked scenarios</button>
+        <button class="ghost" id="scNo">Save the Baseline only</button> <button class="ghost" id="scCancel">Cancel</button></p></div>`;
+      document.getElementById("scYes").onclick = () => saveBaseline(p, note,
+        [...box.querySelectorAll("[data-sc]:checked")].map((el) => pv.scenarios[+el.dataset.sc].name)).catch((e) => msg(e.message));
+      document.getElementById("scNo").onclick = () => saveBaseline(p, note, []).catch((e) => msg(e.message));
+      document.getElementById("scCancel").onclick = () => (box.innerHTML = "");
+      box.scrollIntoView({ block: "center" });
+    } catch (e) { msg(e.message); }
   };
+  { const done = sessionStorage.getItem("scUpdated");
+    if (done) { sessionStorage.removeItem("scUpdated"); msg("Saved. Also updated: " + done + "."); } }
   async function download(fmt) {
     try {
       msg("Preparing the " + (fmt === "pdf" ? "PDF report" : "Excel export") + "…");

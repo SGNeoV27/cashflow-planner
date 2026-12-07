@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from cashflow_engine import FirmDefaults, project
+from cashflow_engine.rebase import apply_changes, baseline_changes
 from cashflow_engine.serialize import from_dict, plan_from_dict, plan_to_dict, to_dict
 from client_store import ClientStore, WrongPassphrase
 from fact_find_import import read_fact_find
@@ -161,11 +162,48 @@ def get_plan(cid: str, name: str, version: int | None = None):
     return {"plan": plan_to_dict(plan), "versions": store().plan_versions(cid, name)}
 
 
+def _baseline_update(cid: str, new: dict):
+    """The changes from the saved Baseline to ``new``, and what each scenario would take."""
+    s = store()
+    try:
+        old = plan_to_dict(s.load_plan(cid, "Baseline"))
+    except KeyError:
+        return [], []
+    changes = baseline_changes(old, new)
+    scenarios = []
+    for n in s.plan_names(cid):
+        if n == "Baseline" or not changes:
+            continue
+        r = apply_changes(plan_to_dict(s.load_plan(cid, n)), changes)
+        scenarios.append((n, r))
+    return changes, scenarios
+
+
+@app.post("/api/clients/{cid}/baseline-changes")
+def preview_baseline_changes(cid: str, body: dict = Body(...)):
+    """Before the Baseline is saved: what changed, and which scenarios could take it."""
+    changes, scenarios = _baseline_update(cid, body["plan"])
+    return {"changes": [c.label for c in changes],
+            "scenarios": [{"name": n, "applies": r.applied, "kept": r.kept} for n, r in scenarios]}
+
+
 @app.post("/api/clients/{cid}/plans")
 def save_plan(cid: str, body: dict = Body(...)):
     plan = plan_from_dict(body["plan"])
+    updated = []
+    if plan.name == "Baseline" and body.get("update_scenarios"):
+        # Carry the Baseline's changes into the scenarios the adviser ticked.
+        changes, scenarios = _baseline_update(cid, plan_to_dict(plan))
+        wanted = set(body["update_scenarios"])
+        for n, r in scenarios:
+            if n in wanted and r.applied:
+                note = "Updated from the Baseline: " + "; ".join(r.applied)
+                if r.kept:
+                    note += ". Kept this scenario's own: " + "; ".join(r.kept)
+                store().save_plan(cid, plan_from_dict(r.plan), note)
+                updated.append(n)
     version = store().save_plan(cid, plan, body.get("note", ""))
-    return {"version": version}
+    return {"version": version, "updated_scenarios": updated}
 
 
 @app.get("/api/clients/{cid}/compare")
