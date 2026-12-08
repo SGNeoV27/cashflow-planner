@@ -112,7 +112,7 @@ def test_firm_fees_tiers_and_cgt_in_report(data):
     assert rows[("Stocks and shares ISA", "Initial fee (transfer)")]["total"] == pytest.approx(120_000 * 0.03)
     assert ("Stocks and shares ISA", "Ongoing adviser charge") in rows
     assert ("SIPP", "Ongoing adviser charge") not in rows  # not managed by us
-    assert rows[("Stocks and shares ISA", "Transaction costs")]["rate"] == "0.11%"
+    assert rows[("Stocks and shares ISA", "Transaction costs")]["rate"] == "0.13%"
     assert rows[("General investment account", "Platform charge")]["rate"].startswith("Tiered")
     t = data.forecast.totals()
     assert t["cgt"] > 0

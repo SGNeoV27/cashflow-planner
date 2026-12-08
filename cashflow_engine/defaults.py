@@ -47,22 +47,35 @@ class Portfolio:
 
 
 def _portfolios() -> list[Portfolio]:
-    # Tatton Classic: DFM 0.15% and ongoing costs 0.32% on every model; transaction costs vary.
+    # Tatton Classic (Neo, 2026-12-08): DFM 0.15% on every model; OCF and transaction costs vary.
+    # Equity's ATR of 8 is a placeholder until Neo confirms its mapping.
     return [
-        Portfolio("Tatton Classic Defensive", 3, 0.0015, 0.0032, 0.0006),
-        Portfolio("Tatton Classic Cautious", 4, 0.0015, 0.0032, 0.0008),
-        Portfolio("Tatton Classic Balanced", 5, 0.0015, 0.0032, 0.0010),
-        Portfolio("Tatton Classic Active", 6, 0.0015, 0.0032, 0.0011),
-        Portfolio("Tatton Classic Aggressive", 7, 0.0015, 0.0032, 0.0012),
+        Portfolio("Tatton Classic Defensive", 3, 0.0015, 0.0032, 0.0011),
+        Portfolio("Tatton Classic Cautious", 4, 0.0015, 0.0030, 0.0011),
+        Portfolio("Tatton Classic Balanced", 5, 0.0015, 0.0031, 0.0012),
+        Portfolio("Tatton Classic Active", 6, 0.0015, 0.0032, 0.0013),
+        Portfolio("Tatton Classic Aggressive", 7, 0.0015, 0.0032, 0.0013),
+        Portfolio("Tatton Classic Equity", 8, 0.0015, 0.0029, 0.0014),
     ]
+
+
+# Built-in Tatton costs before the 2026-12-08 update, as (DFM, OCF, transaction).
+# Saved settings still holding these exact figures are moved to the new ones.
+_OLD_TATTON_COSTS = {
+    "Tatton Classic Defensive": (0.0015, 0.0032, 0.0006),
+    "Tatton Classic Cautious": (0.0015, 0.0032, 0.0008),
+    "Tatton Classic Balanced": (0.0015, 0.0032, 0.0010),
+    "Tatton Classic Active": (0.0015, 0.0032, 0.0011),
+    "Tatton Classic Aggressive": (0.0015, 0.0032, 0.0012),
+}
 
 
 # Earlier portfolio names, so plans saved with them still find their portfolio.
 PORTFOLIO_ALIASES = {f"Tatton Classic Core - {m}": f"Tatton Classic {m}"
-                     for m in ("Defensive", "Cautious", "Balanced", "Active", "Aggressive")}
+                     for m in ("Defensive", "Cautious", "Balanced", "Active", "Aggressive", "Equity")}
 
 # Bump when the built-in defaults change in a way saved settings should pick up.
-DEFAULTS_VERSION = 3
+DEFAULTS_VERSION = 4
 
 
 def _platform() -> Charge:
@@ -188,6 +201,19 @@ class FirmDefaults:
             if not self.platforms:
                 self.platforms = default_platforms()
             self.version = 3
+        if self.version < 4:
+            # Updated Tatton costs and the new Equity model. Costs the firm has edited are kept.
+            fresh = {p.name: p for p in _portfolios()}
+            for p in self.portfolios:
+                old = _OLD_TATTON_COSTS.get(p.name)
+                if old and all(abs(a - b) < 1e-9 for a, b in zip((p.dfm, p.ongoing_costs, p.transaction), old)):
+                    new = fresh[p.name]
+                    p.dfm, p.ongoing_costs, p.transaction = new.dfm, new.ongoing_costs, new.transaction
+            names = {p.name for p in self.portfolios}
+            if "Tatton Classic Equity" not in names:
+                idx = max((i + 1 for i, p in enumerate(self.portfolios) if p.name.startswith("Tatton Classic")), default=0)
+                self.portfolios.insert(idx, fresh["Tatton Classic Equity"])
+            self.version = 4
         return self
 
     def platforms_snapshot(self) -> list[Platform]:
