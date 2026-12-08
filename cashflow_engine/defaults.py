@@ -48,7 +48,7 @@ class Portfolio:
 
 def _portfolios() -> list[Portfolio]:
     # Tatton Classic (Neo, 2026-12-08): DFM 0.15% on every model; OCF and transaction costs vary.
-    # Equity's ATR of 8 is a placeholder until Neo confirms its mapping.
+    # Equity maps to ATR 8 (confirmed by Neo, 2026-12-08).
     return [
         Portfolio("Tatton Classic Defensive", 3, 0.0015, 0.0032, 0.0011),
         Portfolio("Tatton Classic Cautious", 4, 0.0015, 0.0030, 0.0011),
