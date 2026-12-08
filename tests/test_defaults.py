@@ -22,7 +22,7 @@ def test_portfolios_map_to_atr():
     assert {p.name: p.atr for p in d.portfolios} == {
         "Tatton Classic Defensive": 3, "Tatton Classic Cautious": 4,
         "Tatton Classic Balanced": 5, "Tatton Classic Active": 6,
-        "Tatton Classic Aggressive": 7}
+        "Tatton Classic Aggressive": 7, "Tatton Classic Equity": 8}
     assert d.growth_for("isa", portfolio="Tatton Classic Aggressive") == 0.05  # ATR 7 central
     # Plans saved with the earlier names still find their portfolio.
     assert d.portfolio_atr("Tatton Classic Core - Balanced") == 5
@@ -31,11 +31,11 @@ def test_portfolios_map_to_atr():
 def test_tatton_classic_costs():
     d = FirmDefaults()
     costs = {p.name.split()[-1]: (p.dfm, p.ongoing_costs, p.transaction) for p in d.portfolios}
-    assert costs == {"Defensive": (0.0015, 0.0032, 0.0006), "Cautious": (0.0015, 0.0032, 0.0008),
-                     "Balanced": (0.0015, 0.0032, 0.0010), "Active": (0.0015, 0.0032, 0.0011),
-                     "Aggressive": (0.0015, 0.0032, 0.0012)}
+    assert costs == {"Defensive": (0.0015, 0.0032, 0.0011), "Cautious": (0.0015, 0.0030, 0.0011),
+                     "Balanced": (0.0015, 0.0031, 0.0012), "Active": (0.0015, 0.0032, 0.0013),
+                     "Aggressive": (0.0015, 0.0032, 0.0013), "Equity": (0.0015, 0.0029, 0.0014)}
     ch = {c.kind: c.rate for c in d.charges_for("isa", portfolio="Tatton Classic Active")}
-    assert ch["dfm"] == 0.0015 and ch["fmc"] == 0.0032 and ch["transaction"] == 0.0011
+    assert ch["dfm"] == 0.0015 and ch["fmc"] == 0.0032 and ch["transaction"] == 0.0013
     assert ch["adviser"] == 0.01
 
 
@@ -68,8 +68,8 @@ def test_saved_settings_from_earlier_version_are_upgraded():
                 c["rate"] = 0.0
     d = from_dict(FirmDefaults, old).upgrade()
     names = [p.name for p in d.portfolios]
-    assert "Tatton Classic Balanced" in names and "My model" in names and len(names) == 6
-    assert d.portfolio("Tatton Classic Balanced").transaction == 0.0010
+    assert "Tatton Classic Balanced" in names and "My model" in names and len(names) == 7
+    assert d.portfolio("Tatton Classic Balanced").transaction == 0.0012
     assert [c.rate for c in d.charges["isa"] if c.kind == "adviser"] == [0.01]
 
 
@@ -96,3 +96,21 @@ def test_defaults_can_be_changed_and_saved():
     restored = from_dict(FirmDefaults, to_dict(d))
     assert restored.atr_return(5) == 0.045 and restored.inflation == 0.025
     assert restored.charges_for("isa")[1].kind == "platform"
+
+
+def test_version_3_settings_pick_up_new_tatton_costs_and_equity():
+    old = to_dict(FirmDefaults())
+    old["version"] = 3
+    old["portfolios"] = [
+        {"name": "Tatton Classic Cautious", "atr": 4, "dfm": 0.0015, "ongoing_costs": 0.0032, "transaction": 0.0008},
+        {"name": "Tatton Classic Active", "atr": 6, "dfm": 0.0015, "ongoing_costs": 0.0040, "transaction": 0.0011},
+        {"name": "My model", "atr": 4, "dfm": 0.0, "ongoing_costs": 0.002, "transaction": 0.0},
+    ]
+    d = from_dict(FirmDefaults, old).upgrade()
+    assert d.version == 4
+    cautious = d.portfolio("Tatton Classic Cautious")
+    assert (cautious.ongoing_costs, cautious.transaction) == (0.0030, 0.0011)  # untouched built-in: updated
+    active = d.portfolio("Tatton Classic Active")
+    assert (active.ongoing_costs, active.transaction) == (0.0040, 0.0011)  # firm's own edit: kept
+    assert [p.name for p in d.portfolios] == ["Tatton Classic Cautious", "Tatton Classic Active",
+                                              "Tatton Classic Equity", "My model"]
