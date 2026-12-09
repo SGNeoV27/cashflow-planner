@@ -11,6 +11,7 @@ import re
 from datetime import date
 
 from cashflow_engine.models import apply_basis
+from cashflow_engine.models import Charge, PastGift
 from cashflow_engine import Asset, Assumptions, Expense, FirmDefaults, Frequency, Income, Person, Plan, Pot, PotType
 
 from .factfind import FactFind
@@ -111,14 +112,20 @@ def to_plan(ff: FactFind, start_date: date, date_of_birth: date | None = None,
             kind = "cash"
         invested = kind not in ("cash",) and not product
         pension = kind == "pension"
+        pot_atr = (getattr(h, "atr", None) or atr) if invested else None
+        charge = getattr(h, "charge", None)
         pots.append(Pot(
             id=_slug(h.name, used), name=h.name, type=KIND_TO_POT[kind], value=h.value,
-            growth_rate=d.growth_for(kind, atr=atr if invested else None, product=product),
-            charges=d.charges_for(kind), tax_rate=d.tax.get(kind, 0.0), owner=role(h.owner),
-            atr=atr if invested else None, product=product,
+            growth_rate=d.growth_for(kind, atr=pot_atr, product=product),
+            # The current product's own charge, when the import gives one; otherwise the firm's defaults.
+            charges=[Charge("fmc", rate=charge, name="Current product charges")] if charge is not None
+            else d.charges_for(kind),
+            tax_rate=d.tax.get(kind, 0.0), owner=role(h.owner),
+            atr=pot_atr, product=product,
             tax_mode=d.pension_tax_mode if pension else (d.gia_tax_mode if kind == "gia" else "flat"),
             withdrawal_method=d.pension_withdrawal_method,
-            platform=d.default_platform if invested else None))
+            platform=d.default_platform if invested and charge is None else None,
+            managed=bool(getattr(h, "managed", None)), iht=getattr(h, "iht", None) or "estate"))
 
     def until(item):
         """'Until December 2026' ends the item at the end of that month."""
@@ -139,8 +146,16 @@ def to_plan(ff: FactFind, start_date: date, date_of_birth: date | None = None,
             out.append(i)
         return out
 
-    expenses = [Expense(e.name, e.amount, Frequency(e.frequency), start_age=start_for(e.owner),
-                        category=e.priority or e.category, end_date=until(e), owner=role(e.owner))
+    def ages(i) -> dict:
+        """Exact ages and increase from the import template, where given."""
+        out = {"start_age": i.start_age if getattr(i, "start_age", None) is not None else start_for(i.owner),
+               "end_age": getattr(i, "end_age", None)}
+        if getattr(i, "increase", None) is not None:
+            out["inflation"] = i.increase
+        return out
+
+    expenses = [Expense(e.name, e.amount, Frequency(e.frequency), category=e.priority or e.category,
+                        end_date=until(e), owner=role(e.owner), **ages(e))
                 for e in current(ff.expenses, "Expenses")]
     # Gross pension, employment and rental income is taxable; amounts given net are
     # already after tax, so they aren't taxed again.
@@ -153,18 +168,41 @@ def to_plan(ff: FactFind, start_date: date, date_of_birth: date | None = None,
             else:
                 ff.warn(f"Incomes: {i.name} is given before tax; a net forecast needs the take-home "
                         f"amount, so please enter it")
-        return Income(i.name, amount, Frequency(freq), start_age=start_for(i.owner), category=i.category,
-                      end_date=until(i), kind=i.kind or "other", owner=role(i.owner), taxable=taxable)
+        return Income(i.name, amount, Frequency(freq), category=i.category,
+                      end_date=until(i), kind=i.kind or "other", owner=role(i.owner), taxable=taxable, **ages(i))
 
     incomes = [income(i) for i in current(ff.incomes, "Incomes")]
+    # A State Pension given as a weekly amount on the person, if it isn't already an income.
+    for n, person in enumerate([main, *others[:1]]):
+        weekly = getattr(person, "state_pension_weekly", None)
+        who = "partner" if n else ("client" if others else None)
+        if weekly and not any(i.kind == "state_pension" and (i.owner or "client") == (who or "client") for i in incomes):
+            incomes.append(Income(f"State Pension{' - ' + person.name.split()[0] if others else ''}", weekly,
+                                  Frequency.WEEKLY, start_age=person.state_pension_age or 67,
+                                  inflation=d.state_pension_increase, kind="state_pension", owner=who,
+                                  taxable=basis != "net"))
 
     assets: list[Asset] = []
     used_ids: set[str] = set()
     for x in ff.other_assets:
-        kind = asset_kind(x.description, any(a.kind == "main_residence" for a in assets))
+        kind = getattr(x, "kind", None) or asset_kind(x.description, any(a.kind == "main_residence" for a in assets))
         assets.append(Asset(_slug(x.description or "asset", used_ids), x.description or "Asset", kind=kind,
                             value=x.value, owner=role(x.owner),
+                            share=x.share if getattr(x, "share", None) is not None else 1.0,
+                            mortgage=getattr(x, "mortgage", None) or 0.0,
+                            mortgage_end_age=getattr(x, "mortgage_end_age", None),
+                            growth_rate=getattr(x, "growth", None), iht=getattr(x, "iht", None),
                             cost_basis=x.original_value if kind not in ("main_residence", "chattels") else None))
+    # Income and spending tied to a property (e.g. rent) stop when it's sold.
+    for item in [*incomes, *expenses]:
+        src = next((i for i in [*ff.incomes, *ff.expenses] if i.name == item.name and getattr(i, "asset", None)), None)
+        if src:
+            match = next((a for a in assets if a.name.lower() == src.asset.lower()
+                          or src.asset.lower() in a.name.lower()), None)
+            if match:
+                item.asset_id = match.id
+            else:
+                ff.warn(f"{item.name}: tied to {src.asset!r}, which isn't in Property & assets")
     # A mortgage's outstanding balance goes against the main residence (the
     # repayments are already in Expenditure).
     for r in ff.liabilities:
@@ -187,9 +225,10 @@ def to_plan(ff: FactFind, start_date: date, date_of_birth: date | None = None,
         else:
             ff.warn(f"Mortgage: {owed:,.0f} outstanding ({r.get('Type') or 'mortgage'}) needs setting "
                     "against the right property by hand")
-    if assets:
+    if assets and ff.source != "template":
         ff.warn("Property and other assets were imported with growth at inflation; check their types, "
                 "share owned and growth")
+    past_gifts = [PastGift(g.description, g.amount, g.date, g.gift_type, role(g.owner)) for g in ff.gifts]
 
     rank = {k: n for n, k in enumerate(d.withdrawal_order)}
     order = [p.id for p in sorted(pots, key=lambda p: rank.get(p.type.value, 99))]
@@ -197,18 +236,23 @@ def to_plan(ff: FactFind, start_date: date, date_of_birth: date | None = None,
     partner = None
     if others:
         p2 = others[0]
-        partner = Person(p2.name, p2.date_of_birth, p2.retirement_age, p2.state_pension_age)
+        partner = Person(p2.name, p2.date_of_birth, p2.retirement_age, p2.state_pension_age,
+                         life_expectancy=getattr(p2, "life_expectancy", None),
+                         scottish_taxpayer=bool(getattr(p2, "scottish_taxpayer", None)))
 
     assumptions = apply_basis(
         Assumptions(inflation=d.inflation, end_age=d.end_age, atr_returns=d.atr_returns_snapshot(),
                     return_scenario=d.return_scenario, platforms=d.platforms_snapshot()), basis)
     return Plan(
         name="Baseline",
-        client=Person(main.name, dob, main.retirement_age, main.state_pension_age),
+        client=Person(main.name, dob, main.retirement_age, main.state_pension_age,
+                      life_expectancy=getattr(main, "life_expectancy", None),
+                      scottish_taxpayer=bool(getattr(main, "scottish_taxpayer", None))),
         partner=partner,
         start_date=start_date,
         pots=pots,
         assets=assets,
+        past_gifts=past_gifts,
         incomes=incomes,
         expenses=expenses,
         withdrawal_order=order,

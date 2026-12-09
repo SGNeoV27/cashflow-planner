@@ -123,3 +123,21 @@ def test_iht_screen_and_report(client):
     assert client.get(f"/api/clients/{cid}/plans/Baseline").json()["plan"]["assumptions"]["iht"]["death_age"] == 80
     pdf = client.post(f"/api/clients/{cid}/iht/pdf", json=body)
     assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+
+
+def test_template_download_import_and_data_sheet(client):
+    from tests.test_import_template import PEOPLE, fill
+    client.post("/api/unlock", json={"passphrase": "a good passphrase"})
+    blank = client.get("/api/import/template")
+    assert blank.status_code == 200 and blank.content[:2] == b"PK"
+    data = fill({"Accounts": [["Client", "SIPP", "P", "Pension", 100_000] + [None] * 7],
+                 "Property": [["Joint", "Home", "Main residence", 400_000] + [None] * 7]}, people=PEOPLE)
+    r = client.post("/api/import", files={"file": ("client.xlsx", data)})
+    assert r.status_code == 200, r.text
+    ff = r.json()["fact_find"]
+    assert ff["source"] == "template" and ff["other_assets"][0]["kind"] == "main_residence"
+    cid = client.post("/api/import/confirm", json={"fact_find": ff, "start_date": "2026-12-01"}).json()["id"]
+    plan = client.get(f"/api/clients/{cid}/plans/Baseline").json()["plan"]
+    assert plan["partner"]["name"] == "Jo Example" and plan["assets"][0]["value"] == 400_000
+    pdf = client.post("/api/report/datasheet", json={"plan": plan})
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"

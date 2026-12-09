@@ -95,6 +95,14 @@ forecasts as IHT scenarios and downloads the IHT scenario report
 (`reporting.render_iht_pdf`). Each figure reproduces the firm's example IHT
 report to the penny.
 
+## Importing client data
+
+The Clients page imports a CashCalc fact-find PDF or the firm's standard Excel
+import template (`fact_find_import/template.py`; download the blank one from
+the Clients page). Client spreadsheets in any other layout are copied into the
+template first. Every import goes through the review screen. "Data and
+assumptions (PDF)" in the plan editor prints everything entered for checking.
+
 ## Checked against Voyant
 
 `tests/test_voyant_baseline.py` rebuilds a real Voyant "Current Situation"

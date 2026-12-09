@@ -169,3 +169,14 @@ def test_property_shown_in_pdf_and_excel():
     head = [c.value for c in ws[3]]
     last = [c.value for c in ws[3 + len(f.rows)]]
     assert last[head.index("Net worth")] == pytest.approx(f.rows[-1].net_worth)
+
+
+def test_data_sheet_lists_inputs_and_assumptions():
+    from cashflow_engine import Asset
+    from reporting import render_data_pdf
+    p = sample_plan()
+    p.assets = [Asset("home", "Family home", value=600_000, mortgage=100_000, mortgage_end_age=70)]
+    text = "".join(pg.extract_text() for pg in PdfReader(BytesIO(render_data_pdf(p))).pages)
+    for want in ("Client data and assumptions", "Sample Client", "Stocks and shares ISA", "Family home",
+                 "Living costs", "New car", "Inflation", "Withdrawal order", "IHT bands"):
+        assert want in text, want

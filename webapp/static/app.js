@@ -136,8 +136,8 @@ async function clientsView() {
     </div>
     <div>
       <div class="panel"><h2>Import a fact find</h2>
-        <p class="muted">CashCalc PDF exports are supported. You'll review everything before it's saved.</p>
-        <input type="file" id="pdf" accept="application/pdf"><p id="ierr" class="neg"></p>
+        <p class="muted">A CashCalc PDF export, or the firm's <a href="/api/import/template">Excel import template</a> (any client spreadsheet can be copied into it). You'll review everything before it's saved.</p>
+        <input type="file" id="pdf" accept=".pdf,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p id="ierr" class="neg"></p>
         <button id="imp">Read fact find</button></div>
       <div class="panel"><h2>New client</h2>
         <form id="nc"><div class="row">
@@ -168,17 +168,21 @@ function reviewView() {
   nav([["#/clients", "Clients", false], ["#/review", "Review import", true]]);
   const data = JSON.parse(sessionStorage.getItem("review") || "null");
   if (!data) { location.hash = "#/clients"; return; }
-  const ff = data.fact_find, d = data.defaults;
+  const ff = data.fact_find, d0 = data.defaults, fa = ff.assumptions || {};
+  // Settings given in an import template replace the firm's defaults on this screen.
+  const d = { ...d0, inflation: fa.inflation ?? d0.inflation, end_age: fa.end_age ?? d0.end_age, default_atr: fa.atr ?? d0.default_atr,
+    default_basis: fa.basis ?? d0.default_basis, return_scenario: fa.return_scenario ?? d0.return_scenario };
   const c = ff.clients[0] || {};
+  const owner = (o) => esc(o || "");
   const per = (i) => i.amount * ({ weekly: 52, monthly: 12, quarterly: 4, annual: 1, one_off: 1 }[i.frequency]);
-  $app.innerHTML = `<h1>Review fact find: ${esc(c.name)}</h1>
+  $app.innerHTML = `<h1>Review ${ff.source === "template" ? "import" : "fact find"}: ${esc(c.name)}${ff.clients[1] ? " & " + esc(ff.clients[1].name) : ""}</h1>
   ${ff.warnings.length ? `<div class="warn"><b>Please check:</b><ul>${ff.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}
   <div class="grid2">
     <div class="panel"><h2>Client</h2><div class="row">
       <div><label>Name</label><input id="r_name" value="${esc(c.name)}"></div>
       <div><label>Date of birth</label><input type="date" id="r_dob" value="${esc(c.date_of_birth || "")}" required></div>
       <div><label>Retirement age</label><input type="number" id="r_ret" value="${esc(c.retirement_age ?? "")}"></div>
-      <div><label>Forecast start date</label><input type="date" id="r_start" value="${new Date().toISOString().slice(0, 10)}"></div></div>
+      <div><label>Forecast start date</label><input type="date" id="r_start" value="${esc(fa.start_date || new Date().toISOString().slice(0, 10))}"></div></div>
       <p class="muted">Source: ${esc(ff.source)}${ff.completed_on ? `, completed ${esc(ff.completed_on)}` : ""}.
       ${c.health ? `Health: ${esc(c.health)}.` : ""} ${c.marital_status ? `Marital status: ${esc(c.marital_status)}.` : ""}</p>
       ${ff.objectives.length ? `<h2>Objectives</h2>${ff.objectives.map((o) => `<p>${esc(o)}</p>`).join("")}` : ""}
@@ -195,11 +199,13 @@ function reviewView() {
   </div>
   <div class="grid2">
     <div class="panel"><h2>Pensions, savings and investments</h2><table>
-      <tr><th>Type</th><th>Name</th><th class="num">Value</th></tr>
-      ${ff.holdings.map((h) => `<tr><td>${esc(POT_LABELS[h.kind] || h.kind)}</td><td>${esc(h.name)}</td><td class="num">${gbp(h.value)}</td></tr>`).join("")}
-      <tr><th colspan="2">Total</th><th class="num">${gbp(ff.holdings.reduce((a, h) => a + h.value, 0))}</th></tr></table>
+      <tr><th>Type</th><th>Name</th><th>Owner</th><th>Details</th><th class="num">Value</th></tr>
+      ${ff.holdings.map((h) => `<tr><td>${esc(POT_LABELS[h.kind] || h.kind)}</td><td>${esc(h.name)}${h.provider && !h.name.includes(h.provider) ? `<br><span class="muted">${esc(h.provider)}</span>` : ""}</td><td>${owner(h.owner)}</td>
+        <td class="muted" style="font-size:12px">${[h.charge != null ? `charges ${pct(h.charge)}%` : "", h.atr ? `ATR ${h.atr}` : "", h.managed ? "managed by us" : "", h.iht && h.iht !== "estate" ? `IHT: ${esc(h.iht)}` : "", h.notes ? esc(h.notes) : ""].filter(Boolean).join(" · ")}</td><td class="num">${gbp(h.value)}</td></tr>`).join("")}
+      <tr><th colspan="4">Total</th><th class="num">${gbp(ff.holdings.reduce((a, h) => a + h.value, 0))}</th></tr></table>
       ${ff.other_assets.length ? `<h2 style="margin-top:12px">Property and other assets</h2><p class="muted" style="font-size:12px">Added to the plan as property / assets (shown as net worth, not drawn on for spending).</p><table>${ff.other_assets.map((a) =>
-        `<tr><td>${esc(a.description)}</td><td class="num">${gbp(a.value)}</td></tr>`).join("")}</table>` : ""}</div>
+        `<tr><td>${esc(a.description)}</td><td>${owner(a.owner)}</td><td class="muted" style="font-size:12px">${[a.kind ? label(a.kind) : "", a.share != null && a.share !== 1 ? `${pct(a.share)}% share` : "", a.mortgage ? `mortgage ${gbp(a.mortgage)}` : "", a.growth != null ? `growth ${pct(a.growth)}%` : ""].filter(Boolean).join(" · ")}</td><td class="num">${gbp(a.value)}</td></tr>`).join("")}</table>` : ""}
+      ${(ff.gifts || []).length ? `<h2 style="margin-top:12px">Gifts in the last 7 years</h2><table>${ff.gifts.map((g) => `<tr><td>${esc(g.description)}</td><td>${owner(g.owner)}</td><td>${esc(g.date)}</td><td>${esc(g.gift_type.toUpperCase())}</td><td class="num">${gbp(g.amount)}</td></tr>`).join("")}</table>` : ""}</div>
     <div class="panel"><h2>Income and expenditure</h2><table>
       <tr><th>Item</th><th>Type</th><th class="num">Amount</th><th>Frequency</th><th class="num">Per year</th></tr>
       ${ff.incomes.map((i) => `<tr><td>${esc(i.name)}</td><td>Income</td><td class="num">${gbp(i.amount)}</td><td>${esc(i.frequency)}</td><td class="num">${gbp(per(i))}</td></tr>`).join("")}
@@ -414,7 +420,8 @@ async function planView(cid, name) {
         <div class="panel"><h2>Report</h2><div class="row">
           <div style="flex:3"><p class="muted" style="margin:0">The branded PDF report and the Excel export show the forecast exactly as it is on screen, with this client's other saved forecasts as scenarios to compare.</p></div>
           <div><button id="pdfBtn">Download PDF report</button></div>
-          <div><button class="ghost" id="xlsxBtn">Download Excel</button></div></div></div>
+          <div><button class="ghost" id="xlsxBtn">Download Excel</button></div>
+          <div><button class="ghost" id="dataBtn" title="Everything entered and every assumption, for checking">Data and assumptions (PDF)</button></div></div></div>
         <div class="panel"><h2>Save</h2><div class="row">
           <div style="flex:3"><label>Note for the audit trail</label><input id="note" placeholder="What changed and why"></div>
           <div><button id="save">Save ${esc(name)}</button></div></div>
@@ -773,7 +780,7 @@ async function planView(cid, name) {
     if (done) { sessionStorage.removeItem("scUpdated"); msg("Saved. Also updated: " + done + "."); } }
   async function download(fmt) {
     try {
-      msg("Preparing the " + (fmt === "pdf" ? "PDF report" : "Excel export") + "…");
+      msg("Preparing the " + ({ pdf: "PDF report", xlsx: "Excel export", datasheet: "data sheet" }[fmt]) + "…");
       const p = effectivePlan(); p.name = name;
       const res = await fetch(`/api/report/${fmt}`, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plan: p, client_id: cid }) });
@@ -782,7 +789,7 @@ async function planView(cid, name) {
       const cd = res.headers.get("Content-Disposition") || "";
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = (cd.match(/filename="([^"]+)"/) || [])[1] || `forecast.${fmt}`;
+      a.download = (cd.match(/filename="([^"]+)"/) || [])[1] || `forecast.${fmt === "datasheet" ? "pdf" : fmt}`;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       msg("");
@@ -790,6 +797,7 @@ async function planView(cid, name) {
   }
   document.getElementById("pdfBtn").onclick = () => download("pdf");
   document.getElementById("xlsxBtn").onclick = () => download("xlsx");
+  document.getElementById("dataBtn").onclick = () => download("datasheet");
   document.getElementById("saveAs").onclick = async () => {
     const n = document.getElementById("scName").value.trim();
     if (!n) return msg("Give the scenario a name");
