@@ -101,6 +101,8 @@ class FirmDefaults:
     # Assumed gross returns (before charges) for each attitude-to-risk score, 1 to 10.
     atr_table: dict[str, AtrReturn] = field(default_factory=_atr_table)
     return_scenario: str = "central"
+    # Charges already included in the ATR returns (not deducted again).
+    atr_net_of: list[str] = field(default_factory=lambda: ["fmc", "dfm", "transaction", "platform"])
     # Model portfolios and the ATR score each one corresponds to.
     portfolios: list[Portfolio] = field(default_factory=_portfolios)
     # Products with a fixed assumed return, whatever the client's ATR.

@@ -112,8 +112,8 @@ def test_firm_fees_tiers_and_cgt_in_report(data):
     assert rows[("Stocks and shares ISA", "Initial fee (transfer)")]["total"] == pytest.approx(120_000 * 0.03)
     assert ("Stocks and shares ISA", "Ongoing adviser charge") in rows
     assert ("SIPP", "Ongoing adviser charge") not in rows  # not managed by us
-    assert rows[("Stocks and shares ISA", "Transaction costs")]["rate"] == "0.13%"
-    assert rows[("General investment account", "Platform charge")]["rate"].startswith("Tiered")
+    assert rows[("Stocks and shares ISA", "Transaction costs")]["rate"] == "0.13% (in the assumed return)"
+    assert rows[("General investment account", "Platform charge")]["rate"] == "0.26% (in the assumed return)"
     t = data.forecast.totals()
     assert t["cgt"] > 0
     text = "\n".join(p.extract_text() for p in PdfReader(BytesIO(render_pdf(data))).pages)
@@ -125,6 +125,13 @@ def test_firm_fees_tiers_and_cgt_in_report(data):
 
 
 def test_platform_charges_in_report(data):
+    rows = {(r["pot"], r["charge"]): r for r in data.charge_rows()}
+    # The ISA's growth comes from its ATR, whose returns already include platform charges.
+    included = rows[("Stocks and shares ISA", "Platform charge (Transact)")]
+    assert included["total"] == 0 and "in the assumed return" in included["rate"]
+    plan = sample_plan()
+    plan.assumptions.atr_net_of = []
+    data = build(plan, prepared=date(2026, 11, 11))
     rows = {(r["pot"], r["charge"]): r for r in data.charge_rows()}
     plat = rows[("Stocks and shares ISA", "Platform charge (Transact)")]
     assert plat["year1"] > 0 and plat["rate"].startswith("Tiered")

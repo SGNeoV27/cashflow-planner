@@ -207,14 +207,20 @@ class ReportData:
     # ----------------------------------------------------------------- charges
     def charge_rows(self) -> list[dict]:
         """Itemised charges for each pot: rate, first-year £ and total £ over the plan."""
-        from cashflow_engine.engine import INITIAL_FEE, PLATFORM_CHARGE, WRAPPER_FEE, _charges
+        from cashflow_engine.engine import INITIAL_FEE, PLATFORM_CHARGE, WRAPPER_FEE, included_in_return
         out = []
+        IN_RETURN = " (in the assumed return)"
         first = self.forecast.rows[0] if self.forecast.rows else None
         for p in self.plan.pots:
             if p.initial_charge() > 0:
                 amt = sum(r.pots[p.id].charges_by_type.get(INITIAL_FEE, 0.0) for r in self.forecast.rows)
                 out.append({"pot": p.name, "charge": INITIAL_FEE, "rate": pct(p.initial_charge()) + " once",
                             "fixed": "", "year1": amt, "total": amt})
+            inc = included_in_return(p, self.plan)
+            if p.platform and "platform" in inc:
+                rate = self.forecast.pot_rates[p.id].get("platform", 0.0)
+                out.append({"pot": p.name, "charge": f"{PLATFORM_CHARGE} ({p.platform})",
+                            "rate": f"{pct(rate)}{IN_RETURN}", "fixed": "", "year1": 0.0, "total": 0.0})
             if p.platform:
                 rate = self.forecast.pot_rates[p.id].get("platform", 0.0)
                 for label in (PLATFORM_CHARGE, WRAPPER_FEE):
@@ -224,8 +230,13 @@ class ReportData:
                         out.append({"pot": p.name, "charge": f"{label} ({p.platform})",
                                     "rate": f"Tiered ({pct(rate)} now)" if label == PLATFORM_CHARGE else "",
                                     "fixed": "", "year1": yr1, "total": total})
-            for c in _charges(p):
+            for c in p.active_charges():
                 label = c.label
+                if c.kind in inc:
+                    if c.rate or c.tiers:
+                        out.append({"pot": p.name, "charge": label, "rate": pct(c.effective_rate(p.value)) + IN_RETURN,
+                                    "fixed": "", "year1": 0.0, "total": 0.0})
+                    continue
                 total = sum(r.pots[p.id].charges_by_type.get(label, 0.0) for r in self.forecast.rows)
                 yr1 = first.pots[p.id].charges_by_type.get(label, 0.0) if first else 0.0
                 if c.rate == 0 and c.amount == 0 and not c.tiers and total == 0:

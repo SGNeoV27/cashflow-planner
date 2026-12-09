@@ -244,7 +244,8 @@ def to_plan(ff: FactFind, start_date: date, date_of_birth: date | None = None,
 
     assumptions = apply_basis(
         Assumptions(inflation=d.inflation, end_age=d.end_age, atr_returns=d.atr_returns_snapshot(),
-                    return_scenario=d.return_scenario, platforms=d.platforms_snapshot()), basis)
+                    return_scenario=d.return_scenario, atr_net_of=list(d.atr_net_of),
+                    platforms=d.platforms_snapshot()), basis)
     return Plan(
         name="Baseline",
         client=Person(main.name, dob, main.retirement_age, main.state_pension_age,

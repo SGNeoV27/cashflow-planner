@@ -146,6 +146,7 @@ def create_client(body: dict = Body(...)):
         assumptions=apply_basis(Assumptions(inflation=defaults.inflation, end_age=defaults.end_age,
                                             atr_returns=defaults.atr_returns_snapshot(),
                                             return_scenario=defaults.return_scenario,
+                                            atr_net_of=list(defaults.atr_net_of),
                                             platforms=defaults.platforms_snapshot()),
                                 body.get("basis") or defaults.default_basis),
     )
