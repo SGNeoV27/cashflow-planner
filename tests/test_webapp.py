@@ -98,31 +98,45 @@ def test_report_downloads(client):
     assert client.post("/api/report/doc", json={"plan": plan}).status_code == 404
 
 
-def test_iht_screen_and_report(client):
+def test_iht_screen_and_report(client, tmp_path, monkeypatch):
     client.post("/api/unlock", json={"passphrase": "a good passphrase"})
     ff = to_dict(parse_cashcalc(SAMPLE.read_text()))
     cid = client.post("/api/import/confirm", json={
         "fact_find": ff, "atr": 6, "date_of_birth": "1965-01-07", "start_date": "2026-12-01"}).json()["id"]
     plan = client.get(f"/api/clients/{cid}/plans/Baseline").json()["plan"]
-    plan["name"] = "Gift the ISA"
-    plan["events"].append({"name": "Gift to children", "kind": "gift", "amount": 50_000, "frequency": "one_off",
-                           "start_age": 61, "end_age": None, "inflation": None, "category": None,
-                           "pot_id": plan["pots"][-1]["id"]})
-    client.post(f"/api/clients/{cid}/plans", json={"plan": plan, "note": "gift scenario"})
-    body = {"plans": ["Baseline", "Gift the ISA"], "descriptions": {"Gift the ISA": "Gift £50k now"}}
+    # A cashflow scenario is not an IHT scenario: it is not compared.
+    plan["name"] = "Lower returns"
+    client.post(f"/api/clients/{cid}/plans", json={"plan": plan, "note": "cashflow scenario"})
+    sug = client.get(f"/api/clients/{cid}/iht/suggestions").json()
+    assert "Gift to children now" in [x["name"] for x in sug]
+    isa = plan["pots"][-1]["id"]
+    gift = {"id": "g1", "name": "Gift the ISA", "description": "Gift £50k now",
+            "actions": [{"kind": "gift", "name": "Gift to children", "amount": 50_000, "pot_id": isa}]}
+    body = {"scenarios": [gift, sug[0] | {"id": "s1"}], "chosen": ["g1"]}
     r = client.post(f"/api/clients/{cid}/iht", json=body)
     assert r.status_code == 200, r.text
-    base, gift = r.json()["results"]
+    base, g = r.json()["results"]
+    assert base["plan_name"] == "Baseline" and g["plan_name"] == "Gift the ISA" and g["description"] == "Gift £50k now"
     assert base["outcomes"][0]["gross_estate"] > 0
-    assert [o["label"] for o in gift["outcomes"]] == ["Death after 7 years", "Death within 7 years"]
+    assert [o["label"] for o in g["outcomes"]] == ["Death after 7 years", "Death within 7 years"]
+    assert g["outcomes"][0]["gifts"] == 50_000
     assert len(r.json()["by_age"]) > 30
     settings = r.json()["settings"] | {"death_age": 80}
     assert client.post(f"/api/clients/{cid}/iht/save", json={**body, "settings": settings}).status_code == 200
-    saved = client.get(f"/api/clients/{cid}/plans/Gift the ISA").json()["plan"]
-    assert saved["description"] == "Gift £50k now"
-    assert client.get(f"/api/clients/{cid}/plans/Baseline").json()["plan"]["assumptions"]["iht"]["death_age"] == 80
+    saved = client.get(f"/api/clients/{cid}/plans/Baseline").json()["plan"]
+    assert saved["assumptions"]["iht"]["death_age"] == 80
+    assert [x["name"] for x in saved["iht_scenarios"]] == ["Gift the ISA", "Gift to children now"]
+    assert saved["events"] == plan["events"]  # the Baseline itself is unchanged
+    # Without scenarios in the request, the saved ones are used.
+    assert len(client.post(f"/api/clients/{cid}/iht", json={}).json()["results"]) == 3
     pdf = client.post(f"/api/clients/{cid}/iht/pdf", json=body)
     assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+    # The desktop program saves the report to a folder instead of downloading it.
+    import webapp.app as appmod
+    monkeypatch.setattr(appmod, "REPORTS_DIR", tmp_path)
+    r = client.post(f"/api/clients/{cid}/iht/pdf", json=body | {"save_to_disk": True, "open": False})
+    saved_to = r.json()["saved"]
+    assert saved_to.startswith(str(tmp_path)) and open(saved_to, "rb").read(4) == b"%PDF"
 
 
 def test_template_download_import_and_data_sheet(client):

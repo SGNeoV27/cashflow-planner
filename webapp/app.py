@@ -24,7 +24,8 @@ from fact_find_import import read_fact_find
 from fact_find_import.factfind import FactFind
 from fact_find_import.reader import UnknownFormat
 from fact_find_import.to_plan import to_plan
-from cashflow_engine.models import IHTSettings
+from cashflow_engine.iht_scenarios import apply_iht_scenario, suggested_iht_scenarios
+from cashflow_engine.models import IHTScenario, IHTSettings
 from fact_find_import.template import make_template
 from reporting import build, build_iht, render_data_pdf, render_iht_pdf, render_pdf, render_xlsx
 from reporting.pdf import client_names
@@ -72,7 +73,8 @@ def index():
 @app.get("/api/status")
 def status():
     return {"unlocked": _state["store"] is not None, "db_exists": DEFAULT_DB.exists(),
-            "db_path": str(DEFAULT_DB)}
+            "db_path": str(DEFAULT_DB), "desktop": os.environ.get("CASHFLOW_DESKTOP") == "1",
+            "reports_dir": str(REPORTS_DIR)}
 
 
 @app.post("/api/unlock")
@@ -226,62 +228,106 @@ def audit(cid: str):
     return to_dict(store().audit_trail(cid))
 
 
+# -- delivering reports -------------------------------------------------------
+# In the desktop program (webapp.desktop) a download from the window can fail
+# silently, so reports are saved to a folder and opened in the computer's own
+# viewer instead. In a browser they download as usual.
+REPORTS_DIR = Path(os.environ.get("CASHFLOW_REPORTS", Path.home() / "Documents" / "Footes reports"))
+
+
+def _open_file(path: Path) -> None:
+    import subprocess
+    import sys
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass  # saved anyway; the adviser is told where
+
+
+def _deliver(content: bytes, filename: str, mime: str, body: dict | None = None):
+    """Send a report as a download, or (``save_to_disk``) save it and open it."""
+    if body and body.get("save_to_disk"):
+        REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        path = REPORTS_DIR / filename
+        stem, n = path.stem, 1
+        while path.exists():
+            n += 1
+            path = REPORTS_DIR / f"{stem} ({n}){path.suffix}"
+        path.write_bytes(content)
+        if body.get("open", True):
+            _open_file(path)
+        return {"saved": str(path)}
+    return Response(content, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
 # -- inheritance tax ----------------------------------------------------------
 def _iht_inputs(cid: str, body: dict):
+    """The base plan (Baseline unless named) and the chosen IHT scenarios applied to it."""
     s = store()
-    names = body.get("plans") or s.plan_names(cid)
-    plans = [s.load_plan(cid, n) for n in names]
-    if not plans:
-        raise HTTPException(400, "Choose at least one forecast")
-    for p in plans:
-        d = (body.get("descriptions") or {}).get(p.name)
-        if d is not None:
-            p.description = d
-    settings = from_dict(IHTSettings, body["settings"]) if body.get("settings") else plans[0].assumptions.iht
-    return plans, settings
+    base = s.load_plan(cid, body.get("base") or "Baseline")
+    if body.get("base_description") is not None:
+        base.description = body["base_description"]
+    scenarios = ([from_dict(IHTScenario, x) for x in body["scenarios"]] if body.get("scenarios") is not None
+                 else base.iht_scenarios)
+    chosen = body.get("chosen")
+    plans = [base] + [apply_iht_scenario(base, sc) for sc in scenarios if chosen is None or sc.id in chosen]
+    settings = from_dict(IHTSettings, body["settings"]) if body.get("settings") else base.assumptions.iht
+    return plans, settings, scenarios
+
+
+@app.get("/api/clients/{cid}/iht/suggestions")
+def iht_suggestions(cid: str):
+    """Suggested IHT scenarios for the client, sized from their Baseline."""
+    return to_dict(suggested_iht_scenarios(store().load_plan(cid, "Baseline")))
 
 
 @app.post("/api/clients/{cid}/iht")
 def iht(cid: str, body: dict = Body(...)):
-    """IHT on each chosen forecast, on the same settings, for the IHT screen."""
-    plans, settings = _iht_inputs(cid, body)
+    """IHT on the Baseline and each chosen IHT scenario, on the same settings."""
     try:
+        plans, settings, _ = _iht_inputs(cid, body)
         d = build_iht(plans, settings)
-    except (KeyError, ValueError, TypeError) as e:
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError) as e:
         raise HTTPException(400, f"Could not value the estate: {e}")
     results = to_dict(d.results)
     for r, res in zip(results, d.results):
         for line, l in zip(r["lines"], res.lines):
             line["label"] = l.label
-    return {"settings": to_dict(settings), "results": results, "by_age": d.by_age,
-            "descriptions": {p.name: p.description for p in plans}}
+    return {"settings": to_dict(settings), "results": results, "by_age": d.by_age}
 
 
 @app.post("/api/clients/{cid}/iht/save")
 def save_iht(cid: str, body: dict = Body(...)):
-    """Keep the IHT settings with the Baseline and each forecast's description."""
+    """Keep the IHT settings and the IHT scenarios with the Baseline."""
     s = store()
-    settings = from_dict(IHTSettings, body["settings"])
-    for n in s.plan_names(cid):
-        p = s.load_plan(cid, n)
-        d = (body.get("descriptions") or {}).get(n, p.description)
-        changed = d != p.description or (n == "Baseline" and p.assumptions.iht != settings)
-        if changed:
-            p.description = d
-            if n == "Baseline":
-                p.assumptions.iht = settings
-            s.save_plan(cid, p, body.get("note") or "Inheritance tax settings")
+    p = s.load_plan(cid, "Baseline")
+    before = (p.assumptions.iht, p.iht_scenarios, p.description)
+    if body.get("settings"):
+        p.assumptions.iht = from_dict(IHTSettings, body["settings"])
+    if body.get("scenarios") is not None:
+        p.iht_scenarios = [from_dict(IHTScenario, x) for x in body["scenarios"]]
+    if body.get("base_description") is not None:
+        p.description = body["base_description"]
+    if (p.assumptions.iht, p.iht_scenarios, p.description) != before:
+        s.save_plan(cid, p, body.get("note") or "Inheritance tax settings and scenarios")
     return {"ok": True}
 
 
 @app.post("/api/clients/{cid}/iht/pdf")
 def iht_pdf(cid: str, body: dict = Body(...)):
-    plans, settings = _iht_inputs(cid, body)
-    content = render_iht_pdf(build_iht(plans, settings, adviser=body.get("adviser") or None))
-    safe = "".join(ch for ch in plans[0].client.name if ch.isalnum() or ch in " -_").strip()
+    try:
+        plans, settings, _ = _iht_inputs(cid, body)
+        content = render_iht_pdf(build_iht(plans, settings, adviser=body.get("adviser") or None))
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError) as e:
+        raise HTTPException(400, f"Could not make the IHT report: {e}")
+    safe = "".join(ch for ch in client_names(plans[0]) if ch.isalnum() or ch in " -_&").strip()
     filename = f"IHT scenarios - {safe or 'client'} - {date.today():%Y-%m-%d}.pdf"
-    return Response(content, media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    return _deliver(content, filename, "application/pdf", body)
 
 
 # -- forecasting ------------------------------------------------------------
@@ -312,8 +358,8 @@ def report(fmt: str, body: dict = Body(...)):
         raise HTTPException(400, f"Plan is not valid: {e}")
     if fmt == "datasheet":
         safe = "".join(ch for ch in f"{plan.client.name} {plan.name}" if ch.isalnum() or ch in " -_").strip()
-        return Response(render_data_pdf(plan), media_type="application/pdf", headers={
-            "Content-Disposition": f'attachment; filename="Data and assumptions - {safe} - {date.today():%Y-%m-%d}.pdf"'})
+        return _deliver(render_data_pdf(plan), f"Data and assumptions - {safe} - {date.today():%Y-%m-%d}.pdf",
+                        "application/pdf", body)
     others = []
     cid = body.get("client_id")
     if cid:
@@ -323,7 +369,7 @@ def report(fmt: str, body: dict = Body(...)):
     content = render(build(plan, others, assets_view=body.get("assets_view") or "type"))
     safe = "".join(ch for ch in f"{plan.client.name} {plan.name}" if ch.isalnum() or ch in " -_").strip()
     filename = f"Forecast - {safe or 'client'} - {date.today():%Y-%m-%d}.{fmt}"
-    return Response(content, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    return _deliver(content, filename, mime, body)
 
 
 @app.get("/api/import/template")

@@ -129,9 +129,17 @@ assumed age at death and works out inheritance tax: second-death or single
 basis, nil rate and residence nil rate bands with the £2m taper, pensions in
 the estate from 6 April 2027, PETs and CLTs under the 7-year rule with taper
 relief, annuity purchases (no value on death), exempt items, business relief
-and mortgages. The app's "Inheritance tax" page compares the client's saved
-forecasts as IHT scenarios and downloads the IHT scenario report
-(`reporting.render_iht_pdf`). Each figure reproduces the firm's example IHT
+and mortgages. The app's "Inheritance tax" page compares the Baseline with the
+client's IHT scenarios and makes the IHT scenario report
+(`reporting.render_iht_pdf`). IHT scenarios (`Plan.iht_scenarios`, kept on
+the Baseline) are separate from the cashflow scenarios: each one only changes
+how the estate is handled (gifts, a bond in trust, annuities, selling a
+property, who inherits) on top of the Baseline
+(`cashflow_engine.iht_scenarios`). Suggested scenarios, sized from the
+client's own figures, can be added with one click and then edited.
+
+In the desktop program, reports are saved to `Documents\Footes reports` and
+opened in the computer's PDF viewer, rather than downloaded from the window. Each figure reproduces the firm's example IHT
 report to the penny.
 
 Each account and property can be left to someone ("Left to (IHT)" in the plan

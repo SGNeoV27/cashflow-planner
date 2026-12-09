@@ -397,6 +397,53 @@ LEFT_TO = {
 }
 
 
+IHT_ACTIONS = {
+    "gift": "Gift",                 # to a person (PET) or into a trust (PET or CLT)
+    "trust": "Investment bond in trust",
+    "annuity": "Buy an annuity",
+    "sell": "Sell a property",
+    "inherit": "Change who inherits",
+}
+
+
+@dataclass
+class IHTAction:
+    """One change in an IHT scenario. Which fields apply depends on ``kind``:
+
+    * gift / trust: ``amount`` from ``pot_id`` by ``owner`` at ``age`` (the
+      client's; None = now), as a ``gift_type`` "pet" or "clt".
+    * annuity: the whole of pension ``pot_id`` at ``age`` (the owner's; None =
+      now), with ``tax_free_share`` taken as cash and an income of ``rate``.
+    * sell: property ``item_id`` at ``age`` (None = now), proceeds into ``pot_id``.
+    * inherit: item ``item_id`` (an account or property) left to ``left_to``,
+      and optionally its IHT treatment ``iht`` (e.g. "rnrb" for a new home).
+    """
+
+    kind: str = "gift"
+    name: str = ""
+    amount: float = 0.0
+    pot_id: str | None = None
+    item_id: str | None = None
+    owner: str | None = None
+    age: int | None = None
+    gift_type: str = "pet"
+    tax_free_share: float = 0.25
+    rate: float = 0.05
+    left_to: str = ""
+    iht: str | None = None
+
+
+@dataclass
+class IHTScenario:
+    """A way of handling the estate to reduce inheritance tax, applied on top
+    of the plan without changing its growth or other assumptions."""
+
+    id: str
+    name: str
+    description: str = ""
+    actions: list[IHTAction] = field(default_factory=list)
+
+
 @dataclass
 class IHTSettings:
     """Inheritance tax rules and the assumptions for an IHT valuation."""
@@ -483,6 +530,10 @@ class Plan:
     # Gifts made before the plan starts (for the inheritance tax 7-year rule).
     past_gifts: list[PastGift] = field(default_factory=list)
     description: str = ""  # what this plan or scenario is, for reports
+    # Inheritance tax planning scenarios: changes to how assets are handled
+    # (gifts, trusts, annuities, sales, who inherits), applied on top of this
+    # plan. Kept on the Baseline; separate from the cashflow scenarios.
+    iht_scenarios: list[IHTScenario] = field(default_factory=list)
     # Pots drawn, in order, to cover a shortfall. Pots not listed are never drawn.
     withdrawal_order: list[str] = field(default_factory=list)
     assumptions: Assumptions = field(default_factory=Assumptions)
