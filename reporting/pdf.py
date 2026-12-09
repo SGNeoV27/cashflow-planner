@@ -332,11 +332,24 @@ def _assumptions(data: ReportData, st, width):
             row = a.atr_returns.get(k)
             if row:
                 r.append([f"{k} – {row['label']}", pct(row["lower"], 1), pct(row["central"], 1), pct(row["upper"], 1)])
-        out += [Paragraph("Assumed investment returns before charges", st["h2"]),
-                Paragraph(f"This report uses the <b>{a.return_scenario}</b> return for each attitude to risk.",
+        inc = included_text(p)
+        out += [Paragraph("Assumed investment returns by attitude to risk", st["h2"]),
+                Paragraph(f"This report uses the <b>{a.return_scenario}</b> return for each attitude to risk."
+                          + (f" These returns already include {inc}, but not our adviser charge."
+                             if inc and "adviser" not in a.atr_net_of else
+                             (f" These returns already include {inc}." if inc else " These returns are before charges.")),
                           st["body"]),
                 _table(r, [width * 0.46] + [width * 0.18] * 3, st)]
     return out
+
+
+def included_text(plan) -> str:
+    """e.g. "fund charges, DFM fees, transaction costs and platform charges"."""
+    names = {"fmc": "fund charges", "dfm": "DFM fees", "transaction": "transaction costs",
+             "platform": "platform charges", "adviser": "adviser charges", "other": "other charges"}
+    items = [names.get(k, k) for k in ["fmc", "dfm", "transaction", "platform", "adviser", "other"]
+             if k in (getattr(plan.assumptions, "atr_net_of", None) or [])]
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1] if items else ""
 
 
 def _investments(data: ReportData, st, width):
@@ -353,9 +366,12 @@ def _investments(data: ReportData, st, width):
     widths = [w * width for w in (0.2, 0.15, 0.13, 0.22, 0.09, 0.12, 0.09)]
     t = _table(rows, widths, st, right_from=None, total_row=True)
     t.setStyle(TableStyle([("ALIGN", (2, 0), (2, -1), "RIGHT"), ("ALIGN", (4, 0), (-1, -1), "RIGHT")]))
+    inc = included_text(data.plan)
     out = [Paragraph("Your savings and investments", st["h1"]),
-           Paragraph("Gross is the assumed return before charges. Net is the return after the percentage charges "
-                     "on the account. Any fixed annual fee is taken in addition.", st["body"]), t]
+           Paragraph("Gross is the assumed return. Net is the return after the percentage charges taken from the "
+                     "account. Any fixed annual fee is taken in addition."
+                     + (f" Where the return comes from the attitude to risk table it already includes {inc}, so "
+                        "those are not taken off again." if inc else ""), st["body"]), t]
     if any(r["managed"] for r in pots):
         out.append(Paragraph("* Managed by us: our ongoing adviser fee applies, and our initial fee if the account is "
                              "being transferred to us. Other accounts don't pay our fees.", st["small"]))

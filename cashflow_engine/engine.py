@@ -249,8 +249,20 @@ def plan_platforms(plan: Plan) -> dict:
     return {p.name: p for p in items}
 
 
-def _charges(pot: Pot) -> list[Charge]:
-    return pot.active_charges()
+def from_atr(pot: Pot, plan: Plan) -> bool:
+    """True when the pot's growth comes from the plan's ATR table."""
+    a = plan.assumptions
+    return pot.atr is not None and not pot.growth_custom and str(pot.atr) in a.atr_returns
+
+
+def included_in_return(pot: Pot, plan: Plan) -> set[str]:
+    """Kinds of charge already taken off the pot's assumed return (so not deducted again)."""
+    return set(getattr(plan.assumptions, "atr_net_of", None) or []) if from_atr(pot, plan) else set()
+
+
+def _charges(pot: Pot, plan: Plan | None = None) -> list[Charge]:
+    skip = included_in_return(pot, plan) if plan is not None else set()
+    return [c for c in pot.active_charges() if c.kind not in skip]
 
 
 def project(plan: Plan) -> Forecast:
@@ -266,6 +278,7 @@ def project(plan: Plan) -> Forecast:
     # Base cost for CGT. It is a cash amount, so it shrinks in today's terms each year.
     base: dict[str, float] = {p.id: float(p.value if p.cost_basis is None else p.cost_basis) for p in plan.pots}
     rates = {pid: gross_growth(p, plan) for pid, p in pots.items()}
+    in_return = {pid: included_in_return(p, plan) for pid, p in pots.items()}
     platforms = plan_platforms(plan)
     overdraft = 0.0
     # Each person has their own tax; joint items are split equally between them.
@@ -374,14 +387,15 @@ def project(plan: Plan) -> Forecast:
                 scale_pot(pid, bal[pid] - amt)
                 pys[pid].charges += amt
                 pys[pid].charges_by_type[INITIAL_FEE] = amt
-            plat = [(PLATFORM_CHARGE, plat_pct.get(pid, 0.0) * f), (WRAPPER_FEE, plat_fees.get(pid, 0.0) * f)]
+            plat_rate = 0.0 if "platform" in in_return[pid] else plat_pct.get(pid, 0.0)
+            plat = [(PLATFORM_CHARGE, plat_rate * f), (WRAPPER_FEE, plat_fees.get(pid, 0.0) * f)]
             for label, amt in plat:
                 amt = min(amt, bal[pid])
                 if amt > 0:
                     scale_pot(pid, bal[pid] - amt)
                     pys[pid].charges += amt
                     pys[pid].charges_by_type[label] = pys[pid].charges_by_type.get(label, 0.0) + amt
-            for c in _charges(pot):
+            for c in _charges(pot, plan):
                 amt = min(c.percent_on(pys[pid].opening) * f + c.amount * f, bal[pid])
                 if amt <= 0:
                     continue
@@ -848,8 +862,11 @@ def project(plan: Plan) -> Forecast:
     start_pct, start_fees = platform_charges(plan.pots, {p.id: p.value for p in plan.pots}, platforms)
     for pid, pot in pots.items():
         gross = rates[pid]
-        pct = pot.percent_charges() + (start_pct.get(pid, 0.0) / pot.value if pot.value > 0 else 0.0)
-        pot_rates[pid] = {"gross": gross, "charges": pct, "net": gross - pct,
-                          "platform": start_pct.get(pid, 0.0) / pot.value if pot.value > 0 else 0.0,
+        plat = start_pct.get(pid, 0.0) / pot.value if pot.value > 0 else 0.0
+        pct = pot.percent_charges() + plat
+        deducted = sum(c.effective_rate(pot.value) for c in _charges(pot, plan)) + (
+            0.0 if "platform" in in_return[pid] else plat)
+        pot_rates[pid] = {"gross": gross, "charges": pct, "net": gross - deducted,
+                          "in_return": sorted(in_return[pid]), "platform": plat,
                           "fixed_fees": sum(c.amount for c in _charges(pot)) + start_fees.get(pid, 0.0)}
     return Forecast(plan_name=plan.name, rows=rows, final_age=a.end_age, final_savings=final, pot_rates=pot_rates)

@@ -203,9 +203,32 @@ def test_itemised_charges_and_net_return():
     assert r.charges_by_type["Ongoing adviser charge"] == pytest.approx(1_000)
     assert r.charges_by_type["Fixed annual fee"] == pytest.approx(100)
     assert f.pot_rates["isa"] == {"gross": 0.05, "charges": pytest.approx(0.0095), "net": pytest.approx(0.0405), "platform": 0.0,
-                                  "fixed_fees": 100}
+                                  "fixed_fees": 100, "in_return": []}
     # Charges are on the current value, not the original investment.
     assert f.rows[1].pots["isa"].charges_by_type["Platform charge"] == pytest.approx(r.closing * 0.0025)
+
+
+def test_atr_returns_already_include_fund_dfm_and_platform_charges():
+    # Neo: the benchmark returns include DFM, fund and platform charges, not adviser charges.
+    p = plan()
+    p.pots[1].atr = 5
+    p.assumptions.atr_returns = FirmDefaults().atr_returns_snapshot()  # ATR 5 central 4%
+    p.pots[1].managed = True
+    p.pots[1].charges = [Charge("fmc", 0.003), Charge("dfm", 0.0015), Charge("transaction", 0.001),
+                         Charge("platform", 0.0025), Charge("adviser", 0.01), Charge("fixed", amount=100)]
+    f = project(p)
+    r = f.rows[0].pots["isa"]
+    assert set(r.charges_by_type) == {"Ongoing adviser charge", "Fixed annual fee"}
+    assert f.pot_rates["isa"]["net"] == pytest.approx(0.04 - 0.01)
+    assert f.pot_rates["isa"]["in_return"] == ["dfm", "fmc", "platform", "transaction"]
+    # A pot with its own growth rate pays every charge.
+    p.pots[1].growth_custom = True
+    p.pots[1].growth_rate = 0.04
+    assert project(p).pot_rates["isa"]["net"] == pytest.approx(0.04 - 0.018)
+    # And the firm can say the returns include nothing.
+    p.pots[1].growth_custom = False
+    p.assumptions.atr_net_of = []
+    assert project(p).pot_rates["isa"]["net"] == pytest.approx(0.04 - 0.018)
 
 
 def test_return_scenarios_from_atr_table():

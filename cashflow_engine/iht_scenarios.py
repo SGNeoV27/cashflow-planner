@@ -22,6 +22,11 @@ def _age_now(plan: Plan, who: str = "client") -> int:
     return age_on(person.date_of_birth, plan.start_date)
 
 
+def pension_owner(pot, plan: Plan) -> str:
+    r = owner_role(pot.owner, plan)
+    return "partner" if r == "partner" else "client"
+
+
 def _cash_pot(plan: Plan) -> str | None:
     for p in plan.pots:
         if p.type in (PotType.CASH, PotType.CURRENT_ACCOUNT):
@@ -46,14 +51,18 @@ def apply_iht_scenario(plan: Plan, scenario: IHTScenario) -> Plan:
                 pot_id=a.pot_id, kind=a.kind, gift_type=a.gift_type or "pet", owner=a.owner,
                 category="IHT planning"))
         elif a.kind == "annuity":
-            pot = next((x for x in p.pots if x.id == a.pot_id), None)
-            if pot is None:
-                continue
-            who = owner_role(pot.owner, p)
-            age = a.age if a.age is not None else _age_now(p, "partner" if who == "partner" else "client")
-            p.annuities.append(AnnuityPurchase(a.name or f"Annuity from {pot.name}", pot.id, age,
-                                               tax_free_share=a.tax_free_share, rate=a.rate,
-                                               cash_pot_id=_cash_pot(p)))
+            if a.pot_id:
+                chosen = [x for x in p.pots if x.id == a.pot_id]
+            else:  # every pension of the person (or both people)
+                whose = a.owner if a.owner in ("client", "partner") else "both"
+                chosen = [x for x in p.pots if x.type == PotType.PENSION and x.value > 0
+                          and (whose == "both" or pension_owner(x, p) == whose)]
+            for pot in chosen:
+                who = pension_owner(pot, p)
+                age = a.age if a.age is not None else _age_now(p, who)
+                p.annuities.append(AnnuityPurchase(f"Annuity from {pot.name}", pot.id, age,
+                                                   tax_free_share=a.tax_free_share, rate=a.rate,
+                                                   cash_pot_id=_cash_pot(p)))
         elif a.kind == "sell":
             x = next((x for x in p.assets if x.id == a.item_id), None)
             if x is None:
@@ -101,14 +110,24 @@ def suggested_iht_scenarios(plan: Plan) -> list[IHTScenario]:
                                "trust for the children (a PET)",
                                [IHTAction("trust", "Investment bond in trust", amount, pot_id=bond_from.id)]))
     if pensions:
+        whose = {pension_owner(p, plan) for p in pensions}
+        both = plan.partner is not None and whose == {"client", "partner"}
         out.append(IHTScenario("sug-annuity", "Buy annuities with the pensions",
                                "Take 25% tax-free cash and buy lifetime annuities with "
-                               + ", ".join(p.name for p in pensions) + ", which have no value on death",
-                               [IHTAction("annuity", f"Annuity from {p.name}", pot_id=p.id) for p in pensions]))
+                               + ("both clients' pensions" if both else "the pensions")
+                               + ", which removes them from the estate (an annuity has no value on death)",
+                               [IHTAction("annuity", "Annuities", owner="both")]))
+        if both:
+            for who, person in (("client", plan.client), ("partner", plan.partner)):
+                first = person.name.split()[0]
+                out.append(IHTScenario(f"sug-annuity-{who}", f"Annuity: {first}'s pensions only",
+                                       f"{first} takes 25% tax-free cash and buys a lifetime annuity with their "
+                                       "pensions; the other pensions stay in the estate",
+                                       [IHTAction("annuity", f"Annuity ({first})", owner=who)]))
     if pensions and source is not None:
         out.append(IHTScenario("sug-annuity-gift", "Annuities and a gift",
                                "Buy annuities with the pensions and gift to the children now",
-                               [*[IHTAction("annuity", f"Annuity from {p.name}", pot_id=p.id) for p in pensions],
+                               [IHTAction("annuity", "Annuities", owner="both"),
                                 IHTAction("gift", "Gift to children", rounded(min(250_000, source.value * 0.5)),
                                           pot_id=source.id)]))
     others = [x for x in plan.assets if x.is_property and x.kind != "main_residence"]
@@ -126,4 +145,5 @@ def suggested_iht_scenarios(plan: Plan) -> list[IHTScenario]:
                                "their own residence nil rate band",
                                [IHTAction("inherit", f"{homes[0].name} to the children", item_id=homes[0].id,
                                           left_to="children")]))
-    return out
+    # The annuity scenarios come first: the default starting point.
+    return sorted(out, key=lambda sc: 0 if sc.id.startswith("sug-annuity") and sc.id != "sug-annuity-gift" else 1)

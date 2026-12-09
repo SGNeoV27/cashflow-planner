@@ -414,6 +414,8 @@ class IHTAction:
       client's; None = now), as a ``gift_type`` "pet" or "clt".
     * annuity: the whole of pension ``pot_id`` at ``age`` (the owner's; None =
       now), with ``tax_free_share`` taken as cash and an income of ``rate``.
+      With no ``pot_id``, every pension of ``owner``: "both" (default),
+      "client" or "partner".
     * sell: property ``item_id`` at ``age`` (None = now), proceeds into ``pot_id``.
     * inherit: item ``item_id`` (an account or property) left to ``left_to``,
       and optionally its IHT treatment ``iht`` (e.g. "rnrb" for a new home).
@@ -507,6 +509,11 @@ class Assumptions:
     # A copy is kept with each plan so a saved forecast keeps the returns it used.
     atr_returns: dict = field(default_factory=dict)
     return_scenario: str = "central"  # "lower" | "central" | "upper"
+    # Charges already taken off the ATR returns (Neo, 2026-12-09: the benchmark
+    # returns include DFM, fund and platform charges but not adviser charges).
+    # For a pot whose growth comes from the ATR table these are not deducted
+    # again; the adviser charge, other charges and fixed fees still are.
+    atr_net_of: list[str] = field(default_factory=lambda: ["fmc", "dfm", "transaction", "platform"])
     tax_rules: TaxRules = field(default_factory=TaxRules)
     # Platform charge tables used by this plan (a copy of the firm's, editable per client).
     platforms: list[Platform] = field(default_factory=list)

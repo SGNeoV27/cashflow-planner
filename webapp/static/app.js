@@ -380,8 +380,13 @@ async function planView(cid, name) {
   plan.assumptions.return_scenario ||= "central";
   const grossOf = (pot) => (pot.atr != null && !pot.growth_custom && plan.assumptions.atr_returns[pot.atr])
     ? plan.assumptions.atr_returns[pot.atr][plan.assumptions.return_scenario] : pot.growth_rate;
+  // Charges already included in the ATR returns are not taken off again.
+  const inReturn = (pot) => (pot.atr != null && !pot.growth_custom && plan.assumptions.atr_returns[pot.atr])
+    ? (plan.assumptions.atr_net_of ?? ["fmc", "dfm", "transaction", "platform"]) : [];
+  const deducted = (pot) => activeCharges(pot).filter((c) => !inReturn(pot).includes(c.kind)).reduce((a, c) => a + chargeRate(c, pot.value || 0), 0)
+    + (pot.platform && !inReturn(pot).includes("platform") ? PLATFORM_RATES[pot.id] || 0 : 0);
   const HELP = {
-    pots: "Gross growth comes from the pot's ATR and the forecast's return scenario, unless you type your own rate (↺ goes back to the ATR rate). Net growth is gross growth less the % charges. Charges are taken from the pot's value each year. Pensions on UK income tax are taxed with the client's other income; UFPLS gives 25% tax-free. Tick 'Managed by us' for products the firm manages: only these pay the adviser charge, and the initial fee if they are being transferred in. GIAs on Capital Gains Tax are taxed on the gain in each sale: enter the base cost (what was paid in), or leave it empty if there's no gain yet.",
+    pots: "Gross growth comes from the pot's ATR and the forecast's return scenario, unless you type your own rate (↺ goes back to the ATR rate). The ATR returns already include fund, DFM, transaction and platform charges (set on the Default assumptions page), so for those pots only the adviser charge and other charges are taken off. Net growth is gross growth less the charges taken off. Charges are taken from the pot's value each year. Pensions on UK income tax are taxed with the client's other income; UFPLS gives 25% tax-free. Tick 'Managed by us' for products the firm manages: only these pay the adviser charge, and the initial fee if they are being transferred in. GIAs on Capital Gains Tax are taxed on the gain in each sale: enter the base cost (what was paid in), or leave it empty if there's no gain yet.",
     incomes: "Tick 'Taxable' for income entered before tax (employment, State Pension, DB pensions, rental): income tax is worked out for you. Leave unticked for amounts already net of tax. Increase blank = rises with inflation. An exact date overrides the age.",
     expenses: "Increase blank = rises with inflation (keeps its value in today's terms). One-off items happen once, at the 'from' age.",
     withdrawals: "Income taken from a pot on a schedule. 'Net' means the amount the client receives after tax: the gross withdrawal is worked out. To have pensions automatically top up spending instead (for example, less once the State Pension starts), leave this empty and put the pension in the withdrawal order.",
@@ -401,7 +406,7 @@ async function planView(cid, name) {
         <td><select data-cb="${j}"><option value="banded" ${c.tier_basis !== "whole" ? "selected" : ""}>Each slice at its rate</option><option value="whole" ${c.tier_basis === "whole" ? "selected" : ""}>Whole value at one rate</option></select></td>
         <td><input type="number" step="1" data-ca="${j}" value="${c.amount || 0}" style="width:90px"></td>
         <td><button class="small danger" data-cd="${j}">✕</button></td></tr>`).join("")}</table>
-      <p><button class="small ghost" id="addCh">+ Add charge</button> <span class="muted">Total ${pct(potCharges(pot))}% a year at today's value${pot.managed ? "" : " (the adviser charge only applies when ticked as managed by us)"}${ch.some((c) => c.amount) ? " plus " + gbp(ch.reduce((a, c) => a + (c.amount || 0), 0)) + " fixed" : ""}. Gross ${pct(grossOf(pot))}% → net ${pct(grossOf(pot) - potCharges(pot))}%.</span></p></div>`;
+      <p><button class="small ghost" id="addCh">+ Add charge</button> <span class="muted">Total ${pct(potCharges(pot))}% a year at today's value${pot.managed ? "" : " (the adviser charge only applies when ticked as managed by us)"}${ch.some((c) => c.amount) ? " plus " + gbp(ch.reduce((a, c) => a + (c.amount || 0), 0)) + " fixed" : ""}. Gross ${pct(grossOf(pot))}% → net ${pct(grossOf(pot) - deducted(pot))}%.${inReturn(pot).length ? " The ATR return already includes the fund, DFM, transaction and platform charges, so only the others are taken off." : ""}</span></p></div>`;
   }
   function bindCharges(pot) {
     const body = document.getElementById("tabBody");
@@ -581,7 +586,7 @@ async function planView(cid, name) {
       if (t === "inflbool") return `<input type="checkbox" ${at} ${v == null ? "checked" : ""}>`;
       if (t === "growth") { const g = grossOf(r); return `<input type="number" step="0.01" ${at} value="${pct(g)}" style="width:80px" title="${r.growth_custom || r.atr == null ? "Custom rate" : "From ATR " + r.atr}">${r.growth_custom && r.atr != null ? `<button class="small ghost" data-reset="${i}" title="Use the ATR rate">↺</button>` : ""}`; }
       if (t === "charges") return `<button class="small ghost" data-chg="${i}" data-chgv="${i}">${pct(potCharges(r))}%${(r.charges || []).some((c) => c.amount) ? " + fees" : ""} ✎</button>`;
-      if (t === "net") return `<b data-netv="${i}">${pct(grossOf(r) - potCharges(r))}%</b>`;
+      if (t === "net") return `<b data-netv="${i}" title="${inReturn(r).length ? "Fund, DFM, transaction and platform charges are already in the ATR return" : ""}">${pct(grossOf(r) - deducted(r))}%</b>`;
       if (t === "atr") return `<select ${at} style="min-width:70px"><option value="">–</option>${atrOptions(SETTINGS, v)}</select>`;
       if (t === "portfolio") return `<select ${at} style="min-width:150px"><option value="">–</option>${SETTINGS.portfolios.map((p) => `<option ${p.name === v ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>`;
       if (t === "product") return `<select ${at}><option value="">–</option>${Object.keys(SETTINGS.product_returns).map((n) => `<option ${n === v ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
@@ -962,10 +967,15 @@ async function ihtView(cid) {
       cells = `${name} £ ${money} from <select data-a="${i}:pot_id">${potOpts(a.pot_id, (p) => p.type !== "pension")}</select>
         by <select data-a="${i}:owner">${selOpts(WHO, a.owner || "client")}</select> at client's age ${age}
         <select data-a="${i}:gift_type">${selOpts(a.kind === "trust" ? { pet: "Absolute (bare) trust: PET", clt: "Discretionary trust: CLT" } : { pet: "PET (to a person)", clt: "CLT (to a trust)" }, a.gift_type || "pet")}</select>`;
-    else if (a.kind === "annuity")
-      cells = `<select data-a="${i}:pot_id">${potOpts(a.pot_id, (p) => p.type === "pension")}</select> at the owner's age ${age}
+    else if (a.kind === "annuity") {
+      const first = (p) => esc((p?.name || "").split(" ")[0]);
+      const whoOpts = [["who:both", base.partner ? "Both clients' pensions" : "All pensions"], ["who:client", `${first(base.client)}'s pensions`],
+        ...(base.partner ? [["who:partner", `${first(base.partner)}'s pensions`]] : [])];
+      const cur = a.pot_id || `who:${a.owner === "client" || a.owner === "partner" ? a.owner : "both"}`;
+      cells = `<select data-awho="${i}">${whoOpts.map(([v, l]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${l}</option>`).join("")}
+        <optgroup label="One pension">${base.pots.filter((p) => p.type === "pension").map((p) => `<option value="${esc(p.id)}" ${p.id === cur ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</optgroup></select> at the owner's age ${age}
         tax-free cash <input type="number" data-ap="${i}:tax_free_share" value="${Math.round((a.tax_free_share ?? 0.25) * 100)}" style="width:60px">%
-        annuity rate <input type="number" step="0.1" data-ap="${i}:rate" value="${+((a.rate ?? 0.05) * 100).toFixed(2)}" style="width:70px">% a year`;
+        annuity rate <input type="number" step="0.1" data-ap="${i}:rate" value="${+((a.rate ?? 0.05) * 100).toFixed(2)}" style="width:70px">% a year`; }
     else if (a.kind === "sell")
       cells = `<select data-a="${i}:item_id">${assetOpts(a.item_id)}</select> at client's age ${age}, proceeds into <select data-a="${i}:pot_id">${potOpts(a.pot_id, (p) => p.type !== "pension")}</select>`;
     else
@@ -988,20 +998,25 @@ async function ihtView(cid) {
     document.getElementById("ixDone").onclick = () => { editing = null; renderList(); renderEditor(); };
     el.querySelectorAll("[data-a]").forEach((inp) => (inp.onchange = () => { const [i, k] = inp.dataset.a.split(":"); const a = x.actions[+i];
       a[k] = inp.type === "number" ? (inp.value === "" ? (k === "age" ? null : 0) : +inp.value) : inp.value; if (k === "iht" && !inp.value) a.iht = null; changed(); renderListSoon(); }));
+    el.querySelectorAll("[data-awho]").forEach((inp) => (inp.onchange = () => { const a = x.actions[+inp.dataset.awho];
+      if (inp.value.startsWith("who:")) { a.pot_id = null; a.owner = inp.value.slice(4); } else { a.pot_id = inp.value; a.owner = null; } changed(); }));
     el.querySelectorAll("[data-ap]").forEach((inp) => (inp.onchange = () => { const [i, k] = inp.dataset.ap.split(":"); x.actions[+i][k] = (+inp.value || 0) / 100; changed(); }));
     el.querySelectorAll("[data-adel]").forEach((b) => (b.onclick = () => { x.actions.splice(+b.dataset.adel, 1); renderEditor(); renderList(); changed(); }));
     el.querySelectorAll("[data-aadd]").forEach((b) => (b.onclick = () => {
       const k = b.dataset.aadd, cashPot = base.pots.find((p) => p.type === "cash" || p.type === "current_account") || base.pots[0] || {};
       const pension = base.pots.find((p) => p.type === "pension") || {};
-      const a = { kind: k, name: k === "trust" ? "Investment bond in trust" : k === "gift" ? "Gift to children" : "", amount: 0, pot_id: k === "annuity" ? pension.id : cashPot.id,
+      const a = { kind: k, name: k === "trust" ? "Investment bond in trust" : k === "gift" ? "Gift to children" : "", amount: 0, pot_id: k === "annuity" ? null : cashPot.id,
         item_id: k === "sell" ? (base.assets[0] || {}).id : k === "inherit" ? (base.assets[0] || base.pots[0] || {}).id : null,
-        owner: "client", age: null, gift_type: "pet", tax_free_share: 0.25, rate: 0.05, left_to: k === "inherit" ? "children" : "", iht: null };
+        owner: k === "annuity" ? "both" : "client", age: null, gift_type: "pet", tax_free_share: 0.25, rate: 0.05, left_to: k === "inherit" ? "children" : "", iht: null };
       x.actions.push(a); renderEditor(); renderList(); changed(); }));
     if (first) el.scrollIntoView({ block: "start", behavior: "smooth" });
   }
   let listTimer = null;
   function renderListSoon() { clearTimeout(listTimer); listTimer = setTimeout(() => {
     const keep = document.activeElement?.id; renderList(); if (keep) document.getElementById(keep)?.focus(); }, 400); }
+  // A client with no IHT scenarios yet starts with the annuity one (not saved until you save).
+  if (!scenarios.length && suggestions.length && suggestions[0].id === "sug-annuity") {
+    const x = JSON.parse(JSON.stringify(suggestions[0])); x.id = newId(); scenarios.push(x); chosen.add(x.id); dirty = true; }
   renderList();
   document.getElementById("ihtNew").onclick = () => { const x = { id: newId(), name: "New scenario", description: "", actions: [] };
     scenarios.push(x); chosen.add(x.id); editing = x.id; renderList(); renderEditor(); changed(); };
@@ -1106,12 +1121,15 @@ async function settingsView() {
     <p class="muted">These are the starting values for new clients and imported fact finds, and for any pot when you pick an ATR, portfolio or product. You can still change them on any plan or pot. Changing them here doesn't alter forecasts you've already saved. Every change is recorded in the audit trail.</p>
     <div class="grid2">
       <div>
-        <div class="panel"><h2>Assumed returns by attitude to risk (before charges)</h2>
+        <div class="panel"><h2>Assumed returns by attitude to risk</h2>
           <table class="edit"><tr><th>ATR</th><th>Risk profile</th><th>Lower %</th><th>Central %</th><th>Upper %</th></tr>
           ${Array.from({ length: 10 }, (_, i) => i + 1).map((k) => { const r = d.atr_table[k]; return `<tr><td>${k}</td><td><input data-al="${k}" value="${esc(r.label)}"></td>
             <td>${pctIn(`data-alo="${k}"`, r.lower)}</td><td>${pctIn(`data-ace="${k}"`, r.central)}</td><td>${pctIn(`data-aup="${k}"`, r.upper)}</td></tr>`; }).join("")}</table>
           <div class="row" style="margin-top:10px"><div><label>Default ATR for new clients</label><select id="s_defatr">${atrOptions(d, d.default_atr)}</select></div>
-          <div><label>Default return scenario</label><select id="s_sc">${["lower", "central", "upper"].map((x) => `<option ${x === d.return_scenario ? "selected" : ""} value="${x}">${label(x)}</option>`).join("")}</select></div></div></div>
+          <div><label>Default return scenario</label><select id="s_sc">${["lower", "central", "upper"].map((x) => `<option ${x === d.return_scenario ? "selected" : ""} value="${x}">${label(x)}</option>`).join("")}</select></div></div>
+          <p style="margin:10px 0 4px"><b>These returns already include:</b> ${[["fmc", "Fund charges (OCF)"], ["dfm", "DFM fees"], ["transaction", "Transaction costs"], ["platform", "Platform charges"], ["adviser", "Adviser charge"]].map(([k, l]) =>
+            `<label style="display:inline-block;margin-right:10px"><input type="checkbox" data-netof="${k}" ${(d.atr_net_of || []).includes(k) ? "checked" : ""}> ${l}</label>`).join("")}</p>
+          <p class="muted" style="font-size:12px">Ticked charges aren't taken off again for accounts whose growth comes from their ATR. Accounts with their own growth rate pay every charge. Applies to new clients; existing plans keep the setting they were made with.</p></div>
         <div class="panel"><h2>Charges by pot type</h2>
           <p class="muted" style="font-size:12px">Each new or imported pot starts with these charges. Percentages are a year, on the pot's value. Fixed fees are £ a year in today's money. Picking a model portfolio on a pot replaces the DFM, fund and transaction costs with the portfolio's own. Platform tiers: up to £:rate%, separated by commas, e.g. <code>250000:0.25, 500000:0.15, :0.05</code>; when tiers are entered they replace the single platform rate.</p>
           <div class="scroll"><table class="edit"><tr><th>Charge</th>${TYPES.map((t) => `<th>${POT_LABELS[t]}</th>`).join("")}</tr>
@@ -1168,6 +1186,7 @@ async function settingsView() {
         r.lower = num(`[data-alo="${k}"]`); r.central = num(`[data-ace="${k}"]`); r.upper = num(`[data-aup="${k}"]`);
       }
       d.default_atr = +document.getElementById("s_defatr").value; d.return_scenario = document.getElementById("s_sc").value;
+      d.atr_net_of = [...document.querySelectorAll("[data-netof]")].filter((x) => x.checked).map((x) => x.dataset.netof);
       d.inflation = num("#s_infl"); d.end_age = +document.getElementById("s_end").value;
       d.cash_return = num("#s_cash"); d.current_account_return = num("#s_cur");
       d.pension_tax_mode = document.getElementById("s_ptm").value; d.pension_withdrawal_method = document.getElementById("s_pwm").value;

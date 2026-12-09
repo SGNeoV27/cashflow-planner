@@ -91,7 +91,8 @@ def render_data_pdf(plan: Plan, prepared: date | None = None) -> bytes:
 
     used = sorted({str(p.atr) for p in plan.pots if p.atr is not None})
     if used and a.atr_returns:
-        section("Assumed returns before charges, by attitude to risk", ["ATR", "Lower", "Central", "Upper"],
+        section("Assumed returns by attitude to risk (already include: "
+                + (", ".join(a.atr_net_of) if getattr(a, "atr_net_of", None) else "no charges") + ")", ["ATR", "Lower", "Central", "Upper"],
                 [[f"{k} – {a.atr_returns[k].get('label', '')}", pct(a.atr_returns[k]["lower"]),
                   pct(a.atr_returns[k]["central"]), pct(a.atr_returns[k]["upper"])] for k in used if k in a.atr_returns],
                 (0.4, 0.2, 0.2, 0.2), right_from=1)
