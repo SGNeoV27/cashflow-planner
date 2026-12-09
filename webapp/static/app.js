@@ -81,6 +81,23 @@ async function api(path, opts = {}) {
   return data;
 }
 
+// Reports: downloaded in a browser; in the desktop program, saved to a folder
+// and opened in the computer's PDF viewer (downloads from the window can fail).
+let DESKTOP = null;
+async function getReport(url, body, fallback, msg) {
+  if (DESKTOP === null) { try { DESKTOP = !!(await api("/api/status")).desktop; } catch (e) { DESKTOP = false; } }
+  if (DESKTOP) { const r = await api(url, { body: { ...body, save_to_disk: true } }); msg(`Saved to ${r.saved} and opened.`); return; }
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+  const blob = await res.blob(), cd = res.headers.get("Content-Disposition") || "";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = (cd.match(/filename="([^"]+)"/) || [])[1] || fallback;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  msg("");
+}
+
 function nav(items) {
   document.getElementById("nav").innerHTML = items.map(([href, label, on]) =>
     `<a href="${href}" class="${on ? "on" : ""}">${esc(label)}</a>`).join("");
@@ -799,17 +816,7 @@ async function planView(cid, name) {
     try {
       msg("Preparing the " + ({ pdf: "PDF report", xlsx: "Excel export", datasheet: "data sheet" }[fmt]) + "…");
       const p = effectivePlan(); p.name = name;
-      const res = await fetch(`/api/report/${fmt}`, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan: p, client_id: cid, assets_view: chartView }) });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
-      const blob = await res.blob();
-      const cd = res.headers.get("Content-Disposition") || "";
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = (cd.match(/filename="([^"]+)"/) || [])[1] || `forecast.${fmt === "datasheet" ? "pdf" : fmt}`;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      msg("");
+      await getReport(`/api/report/${fmt}`, { plan: p, client_id: cid, assets_view: chartView }, `forecast.${fmt === "datasheet" ? "pdf" : fmt}`, msg);
     } catch (e) { msg(e.message); }
   }
   document.getElementById("pdfBtn").onclick = () => download("pdf");
@@ -868,11 +875,14 @@ async function ihtView(cid) {
        [`#/client/${cid}/compare`, "Compare scenarios", false], [`#/client/${cid}/iht`, "Inheritance tax", true], [`#/client/${cid}/audit`, "Audit trail", false]]);
   const base = (await api(`/api/clients/${cid}/plans/Baseline`)).plan;
   const settings = JSON.parse(JSON.stringify(base.assumptions.iht || {}));
-  const names = client.plans;
-  const descriptions = {};
-  for (const n of names) descriptions[n] = n === "Baseline" ? base.description || "" : (await api(`/api/clients/${cid}/plans/${encodeURIComponent(n)}`)).plan.description || "";
-  const chosen = new Set(names);
-  let res = null, timer = null, open = null;
+  // IHT scenarios: changes to how the estate is handled, on top of the Baseline.
+  let scenarios = JSON.parse(JSON.stringify(base.iht_scenarios || []));
+  let baseDesc = base.description || "Current position";
+  const chosen = new Set(scenarios.map((x) => x.id));
+  let suggestions = [];
+  try { suggestions = await api(`/api/clients/${cid}/iht/suggestions`); } catch (e) { suggestions = []; }
+  let res = null, timer = null, open = null, editing = null, dirty = false;
+  const newId = () => "iht" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const LEFT_TO_WILL = Object.fromEntries(Object.entries(LEFT_TO).filter(([k]) => k));
   const LEFT_TO_FINAL = Object.fromEntries(Object.entries(LEFT_TO_WILL).filter(([k]) => k !== "partner"));
   const opts = (o) => Object.entries(o).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
@@ -894,18 +904,20 @@ async function ihtView(cid) {
         ${couple ? `<div class="row"><label>First to die<select data-s="first_death"><option value="client">${esc(base.client.name)}</option><option value="partner">${esc(base.partner.name)}</option></select></label>
           <label>Will: residue on the first death to<select data-s="residue_first">${opts(LEFT_TO_WILL)}</select></label>
           <label>Residue on the second death to<select data-s="residue_second">${opts(LEFT_TO_FINAL)}</select></label></div>` : `<div class="row"><label>Will: residue to<select data-s="residue_second">${opts(LEFT_TO_FINAL)}</select></label></div>`}
-        <p class="muted" style="font-size:12px">Who each account or property is left to (if not the will's residue) is set in each forecast's plan editor, in the "Left to (IHT)" column. On the second-death basis, anything the first to die leaves to someone other than the partner is taxed on the first death against their own bands, and only the unused share of their bands passes to the survivor. A home only gets the residence band if it goes to children or grandchildren. At least 10% of the estate to charity cuts the rate to 36%.</p>
-        <p class="muted" style="font-size:12px">Each asset's IHT treatment (residual estate, home to direct descendants, exempt, outside the estate, business relief), gifts (life events of type gift or trust), annuity purchases and gifts made before the plan are set in each forecast's plan editor.</p>
+        <p class="muted" style="font-size:12px">Who each account or property is left to (if not the will's residue) is set in the plan editor's "Left to (IHT)" column, or changed in a scenario below. On the second-death basis, anything the first to die leaves to someone other than the partner is taxed on the first death against their own bands, and only the unused share of their bands passes to the survivor. A home only gets the residence band if it goes to children or grandchildren. At least 10% of the estate to charity cuts the rate to 36%.</p>
       </div>
-      <div class="panel"><h2>Forecasts to compare</h2><table>${names.map((n) => `<tr><td><input type="checkbox" data-p="${esc(n)}" checked></td>
-        <td><a href="#/client/${cid}/plan/${encodeURIComponent(n)}">${esc(n)}</a></td><td><input data-d="${esc(n)}" value="${esc(descriptions[n])}" placeholder="Short description for the report" style="width:320px"></td></tr>`).join("")}</table>
-        <p class="muted" style="font-size:12px">Make scenarios (sell the home, gifts, a bond in trust, annuities) by saving copies of the Baseline from the plan editor, then tick them here. Every forecast is valued on the settings above.</p>
-        <div class="row"><label>Created by (for the report) <input id="adv" value="${esc(localStorage.getItem("adviserName") || "")}"></label></div>
-        <p><button id="ihtSave">Save settings and descriptions</button> <button class="ghost" id="ihtPdf">Download IHT report (PDF)</button> <span id="ihtMsg" class="muted"></span></p></div>
+      <div class="panel"><h2>IHT scenarios</h2>
+        <p class="muted" style="font-size:12px">Each scenario changes only how the estate is handled (gifts, a bond in trust, annuities, selling a property, who inherits), on top of the Baseline. Growth and the other cashflow assumptions stay as they are. These are separate from the cashflow scenarios.</p>
+        <div id="ihtList"></div>
+        <div class="row" style="margin-top:8px"><button class="small" id="ihtNew">+ New scenario</button>
+          <select id="ihtSug" style="width:auto"><option value="">+ Add a suggested scenario…</option></select></div>
+        <div class="row" style="margin-top:8px"><label>Created by (for the report) <input id="adv" value="${esc(localStorage.getItem("adviserName") || "")}"></label></div>
+        <p><button id="ihtSave">Save settings and scenarios</button> <button class="ghost" id="ihtPdf">IHT report (PDF)</button> <span id="ihtMsg" class="muted"></span></p></div>
     </div><div class="sticky">
-      <div class="panel"><div class="chart" style="height:${Math.max(220, names.length * 55)}px"><canvas id="ihtCh"></canvas></div></div>
-      <div class="panel"><h2>IHT if death happens later (${esc(names[0])})</h2><div class="chart" style="height:220px"><canvas id="ihtAge"></canvas></div></div>
+      <div class="panel"><div class="chart" id="ihtChBox" style="height:220px"><canvas id="ihtCh"></canvas></div></div>
+      <div class="panel"><h2>IHT if death happens later (Baseline)</h2><div class="chart" style="height:220px"><canvas id="ihtAge"></canvas></div></div>
     </div></div>
+    <div class="panel" id="ihtEdit" style="display:none"></div>
     <div class="panel"><h2>Summary</h2><div id="ihtSum" class="scroll"></div></div>
     <div class="panel" id="ihtDetail"></div>`;
   document.querySelector("[data-s=basis]").value = couple ? settings.basis || "second_death" : "single";
@@ -914,28 +926,106 @@ async function ihtView(cid) {
   const when = document.getElementById("when"), ageL = document.getElementById("ageL");
   when.value = settings.death_age == null ? "now" : "age"; ageL.style.display = when.value === "now" ? "none" : "";
   const msg = (t) => (document.getElementById("ihtMsg").textContent = t);
-  const body = () => ({ settings, plans: names.filter((n) => chosen.has(n)), descriptions, adviser: document.getElementById("adv").value });
+  const body = () => ({ settings, scenarios, chosen: [...chosen], base_description: baseDesc, adviser: document.getElementById("adv").value });
+  const potOpts = (sel, filter = () => true) => base.pots.filter(filter).map((p) => `<option value="${esc(p.id)}" ${p.id === sel ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+  const assetOpts = (sel, filter = () => true) => (base.assets || []).filter(filter).map((x) => `<option value="${esc(x.id)}" ${x.id === sel ? "selected" : ""}>${esc(x.name)}</option>`).join("");
+  const selOpts = (o, sel) => Object.entries(o).map(([k, v]) => `<option value="${esc(k)}" ${k === (sel ?? "") ? "selected" : ""}>${esc(v)}</option>`).join("");
+  const WHO = { client: base.client.name, ...(base.partner ? { partner: base.partner.name, joint: "Joint" } : {}) };
+  const IHT_TREAT = { "": "Unchanged", estate: "Residual estate", rnrb: "Home to direct descendants (RNRB)", exempt: "Exempt", outside: "Outside the estate" };
+  const ACTION_LABELS = { gift: "Gift", trust: "Bond in trust", annuity: "Annuity", sell: "Sell property", inherit: "Who inherits" };
+  function changed() { dirty = true; msg("Not saved yet."); refresh(); }
+  function renderList() {
+    document.getElementById("ihtList").innerHTML = `<table><tr><th></th><th>Scenario</th><th>Description (for the report)</th><th></th></tr>
+      <tr><td><input type="checkbox" checked disabled></td><td><b>Baseline</b></td><td><input id="ihtBaseDesc" value="${esc(baseDesc)}" style="width:100%"></td><td></td></tr>
+      ${scenarios.map((x) => `<tr${editing === x.id ? ' class="sel"' : ""}><td><input type="checkbox" data-pick="${esc(x.id)}" ${chosen.has(x.id) ? "checked" : ""}></td>
+        <td><b>${esc(x.name)}</b><br><span class="muted" style="font-size:12px">${x.actions.map((a) => ACTION_LABELS[a.kind] || a.kind).join(", ") || "No changes yet"}</span></td>
+        <td class="muted" style="font-size:12px">${esc(x.description)}</td>
+        <td style="white-space:nowrap"><button class="small ghost" data-edit="${esc(x.id)}">Edit</button> <button class="small ghost" data-copy="${esc(x.id)}">Copy</button> <button class="small danger" data-del="${esc(x.id)}">Delete</button></td></tr>`).join("")}</table>
+      ${scenarios.length ? "" : `<p class="muted">No IHT scenarios yet. Add a suggested one or start a new one.</p>`}`;
+    document.getElementById("ihtBaseDesc").oninput = (e) => { baseDesc = e.target.value; changed(); };
+    document.querySelectorAll("[data-pick]").forEach((el) => (el.onchange = () => { el.checked ? chosen.add(el.dataset.pick) : chosen.delete(el.dataset.pick); refresh(); }));
+    document.querySelectorAll("[data-edit]").forEach((el) => (el.onclick = () => { editing = editing === el.dataset.edit ? null : el.dataset.edit; renderList(); renderEditor(); }));
+    document.querySelectorAll("[data-copy]").forEach((el) => (el.onclick = () => { const x = JSON.parse(JSON.stringify(scenarios.find((y) => y.id === el.dataset.copy)));
+      x.id = newId(); x.name += " (copy)"; scenarios.push(x); chosen.add(x.id); editing = x.id; renderList(); renderEditor(); changed(); }));
+    document.querySelectorAll("[data-del]").forEach((el) => (el.onclick = () => { const x = scenarios.find((y) => y.id === el.dataset.del);
+      if (!confirmDelete(x.name)) return; scenarios = scenarios.filter((y) => y !== x); chosen.delete(x.id); if (editing === x.id) editing = null; renderList(); renderEditor(); changed(); }));
+    const sug = document.getElementById("ihtSug");
+    sug.innerHTML = `<option value="">+ Add a suggested scenario…</option>` + suggestions.map((x, i) => `<option value="${i}">${esc(x.name)}</option>`).join("");
+  }
+  function confirmDelete(n) { return window.confirm ? window.confirm(`Delete the IHT scenario "${n}"?`) : true; }
+  function actionRow(a, i) {
+    const age = `<input type="number" data-a="${i}:age" value="${a.age ?? ""}" placeholder="now" style="width:70px">`;
+    const money = `<input type="number" data-a="${i}:amount" value="${a.amount || 0}" style="width:110px">`;
+    const name = `<input data-a="${i}:name" value="${esc(a.name || "")}" style="width:180px">`;
+    let cells;
+    if (a.kind === "gift" || a.kind === "trust")
+      cells = `${name} £ ${money} from <select data-a="${i}:pot_id">${potOpts(a.pot_id, (p) => p.type !== "pension")}</select>
+        by <select data-a="${i}:owner">${selOpts(WHO, a.owner || "client")}</select> at client's age ${age}
+        <select data-a="${i}:gift_type">${selOpts(a.kind === "trust" ? { pet: "Absolute (bare) trust: PET", clt: "Discretionary trust: CLT" } : { pet: "PET (to a person)", clt: "CLT (to a trust)" }, a.gift_type || "pet")}</select>`;
+    else if (a.kind === "annuity")
+      cells = `<select data-a="${i}:pot_id">${potOpts(a.pot_id, (p) => p.type === "pension")}</select> at the owner's age ${age}
+        tax-free cash <input type="number" data-ap="${i}:tax_free_share" value="${Math.round((a.tax_free_share ?? 0.25) * 100)}" style="width:60px">%
+        annuity rate <input type="number" step="0.1" data-ap="${i}:rate" value="${+((a.rate ?? 0.05) * 100).toFixed(2)}" style="width:70px">% a year`;
+    else if (a.kind === "sell")
+      cells = `<select data-a="${i}:item_id">${assetOpts(a.item_id)}</select> at client's age ${age}, proceeds into <select data-a="${i}:pot_id">${potOpts(a.pot_id, (p) => p.type !== "pension")}</select>`;
+    else
+      cells = `<select data-a="${i}:item_id">${potOpts(a.item_id)}${assetOpts(a.item_id)}</select> left to <select data-a="${i}:left_to">${selOpts(LEFT_TO, a.left_to)}</select>
+        IHT treatment <select data-a="${i}:iht">${selOpts(IHT_TREAT, a.iht || "")}</select>`;
+    return `<tr><td><b>${ACTION_LABELS[a.kind]}</b></td><td>${cells}</td><td><button class="small danger" data-adel="${i}">✕</button></td></tr>`;
+  }
+  function renderEditor() {
+    const el = document.getElementById("ihtEdit"), x = scenarios.find((y) => y.id === editing);
+    if (!x) { el.style.display = "none"; el.innerHTML = ""; return; }
+    const first = el.style.display === "none";
+    el.style.display = "";
+    el.innerHTML = `<style>#ihtEdit td select, #ihtEdit td input { width: auto; display: inline-block; margin: 2px 4px; }</style><h2>Edit IHT scenario</h2>
+      <div class="row"><div><label>Name</label><input id="ixName" value="${esc(x.name)}"></div><div style="flex:2"><label>Description (for the report)</label><input id="ixDesc" value="${esc(x.description)}" style="width:100%"></div></div>
+      <table class="edit" style="margin-top:8px">${x.actions.map(actionRow).join("") || `<tr><td class="muted">No changes yet: add one below.</td></tr>`}</table>
+      <p>${Object.entries(ACTION_LABELS).map(([k, l]) => `<button class="small ghost" data-aadd="${k}">+ ${l}</button>`).join(" ")} <button class="small" id="ixDone">Done</button></p>
+      <p class="muted" style="font-size:12px">Leave the age blank for "now". Gifts to a person or an absolute trust are PETs (outside the estate after 7 years); a discretionary trust is a CLT. An annuity takes the tax-free cash into cash and the rest has no value on death.</p>`;
+    document.getElementById("ixName").oninput = (e) => { x.name = e.target.value; renderListSoon(); changed(); };
+    document.getElementById("ixDesc").oninput = (e) => { x.description = e.target.value; renderListSoon(); changed(); };
+    document.getElementById("ixDone").onclick = () => { editing = null; renderList(); renderEditor(); };
+    el.querySelectorAll("[data-a]").forEach((inp) => (inp.onchange = () => { const [i, k] = inp.dataset.a.split(":"); const a = x.actions[+i];
+      a[k] = inp.type === "number" ? (inp.value === "" ? (k === "age" ? null : 0) : +inp.value) : inp.value; if (k === "iht" && !inp.value) a.iht = null; changed(); renderListSoon(); }));
+    el.querySelectorAll("[data-ap]").forEach((inp) => (inp.onchange = () => { const [i, k] = inp.dataset.ap.split(":"); x.actions[+i][k] = (+inp.value || 0) / 100; changed(); }));
+    el.querySelectorAll("[data-adel]").forEach((b) => (b.onclick = () => { x.actions.splice(+b.dataset.adel, 1); renderEditor(); renderList(); changed(); }));
+    el.querySelectorAll("[data-aadd]").forEach((b) => (b.onclick = () => {
+      const k = b.dataset.aadd, cashPot = base.pots.find((p) => p.type === "cash" || p.type === "current_account") || base.pots[0] || {};
+      const pension = base.pots.find((p) => p.type === "pension") || {};
+      const a = { kind: k, name: k === "trust" ? "Investment bond in trust" : k === "gift" ? "Gift to children" : "", amount: 0, pot_id: k === "annuity" ? pension.id : cashPot.id,
+        item_id: k === "sell" ? (base.assets[0] || {}).id : k === "inherit" ? (base.assets[0] || base.pots[0] || {}).id : null,
+        owner: "client", age: null, gift_type: "pet", tax_free_share: 0.25, rate: 0.05, left_to: k === "inherit" ? "children" : "", iht: null };
+      x.actions.push(a); renderEditor(); renderList(); changed(); }));
+    if (first) el.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+  let listTimer = null;
+  function renderListSoon() { clearTimeout(listTimer); listTimer = setTimeout(() => {
+    const keep = document.activeElement?.id; renderList(); if (keep) document.getElementById(keep)?.focus(); }, 400); }
+  renderList();
+  document.getElementById("ihtNew").onclick = () => { const x = { id: newId(), name: "New scenario", description: "", actions: [] };
+    scenarios.push(x); chosen.add(x.id); editing = x.id; renderList(); renderEditor(); changed(); };
+  document.getElementById("ihtSug").onchange = (e) => { if (e.target.value === "") return;
+    const x = JSON.parse(JSON.stringify(suggestions[+e.target.value])); x.id = newId();
+    scenarios.push(x); chosen.add(x.id); e.target.value = ""; renderList(); changed(); };
   function refresh() { clearTimeout(timer); timer = setTimeout(async () => {
-    try { res = await api(`/api/clients/${cid}/iht`, { body: body() }); msg(""); draw(); } catch (e) { msg(e.message); } }, 200); }
+    try { res = await api(`/api/clients/${cid}/iht`, { body: body() }); if (!dirty) msg(""); draw(); } catch (e) { msg(e.message); } }, 250); }
   document.querySelectorAll("[data-s]").forEach((el) => (el.onchange = el.oninput = () => {
     const k = el.dataset.s; settings[k] = el.type === "number" ? (el.value === "" ? null : +el.value) : el.value; refresh(); }));
   document.querySelectorAll("[data-sp]").forEach((el) => (el.onchange = el.oninput = () => { settings[el.dataset.sp] = (+el.value || 0) / 100; refresh(); }));
   document.querySelectorAll("[data-sb]").forEach((el) => (el.onchange = () => { settings[el.dataset.sb] = el.checked; refresh(); }));
   when.onchange = () => { ageL.style.display = when.value === "now" ? "none" : ""; settings.death_age = when.value === "now" ? null : (settings.death_age || 85);
     document.querySelector("[data-s=death_age]").value = settings.death_age ?? ""; refresh(); };
-  document.querySelectorAll("[data-p]").forEach((el) => (el.onchange = () => { el.checked ? chosen.add(el.dataset.p) : chosen.delete(el.dataset.p); refresh(); }));
-  document.querySelectorAll("[data-d]").forEach((el) => (el.oninput = () => { descriptions[el.dataset.d] = el.value; refresh(); }));
   document.getElementById("adv").onchange = (e) => localStorage.setItem("adviserName", e.target.value);
-  document.getElementById("ihtSave").onclick = async () => { await api(`/api/clients/${cid}/iht/save`, { body: body() }); msg("Saved."); };
+  document.getElementById("ihtSave").onclick = async () => {
+    try { await api(`/api/clients/${cid}/iht/save`, { body: body() }); dirty = false; msg("Saved."); } catch (e) { msg(e.message); } };
   document.getElementById("ihtPdf").onclick = async () => {
-    msg("Preparing…");
-    const r = await fetch(`/api/clients/${cid}/iht/pdf`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body()) });
-    if (!r.ok) { msg((await r.json()).detail || "Failed"); return; }
-    const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob());
-    a.download = (r.headers.get("Content-Disposition") || "").split('filename="')[1]?.replace('"', "") || "IHT report.pdf"; a.click(); msg("");
+    msg("Preparing the IHT report…");
+    try { await getReport(`/api/clients/${cid}/iht/pdf`, body(), "IHT report.pdf", msg); } catch (e) { msg("Could not make the report: " + e.message); }
   };
   function draw() {
     const rs = res.results, gifts = rs.some((r) => r.outcomes.length > 1), b0 = rs[0]?.outcomes[0].total_tax || 0;
+    document.getElementById("ihtChBox").style.height = Math.max(220, rs.length * 55) + "px";
     document.getElementById("ihtSum").innerHTML = `<table><tr><th>Forecast</th><th class="num">Gross estate</th><th class="num">Lifetime gifts</th>
       <th class="num">IHT${gifts ? " – death after 7 years" : ""}</th>${gifts ? `<th class="num">IHT – death within 7 years</th>` : ""}<th class="num">Saving vs ${esc(rs[0]?.plan_name || "")}</th><th class="num">Passing to family</th><th></th></tr>
       ${rs.map((r, i) => { const a = r.outcomes[0], w = r.outcomes[r.outcomes.length - 1];

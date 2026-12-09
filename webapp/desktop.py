@@ -97,6 +97,11 @@ def check(port: int) -> int:
         data = build(plan)
         print(f"ok  sample PDF report  {len(render_pdf(data)):,} bytes")
         print(f"ok  sample Excel export  {len(render_xlsx(data)):,} bytes")
+        from cashflow_engine.iht_scenarios import apply_iht_scenario, suggested_iht_scenarios
+        from reporting import build_iht, render_iht_pdf
+
+        plans = [plan] + [apply_iht_scenario(plan, sc) for sc in suggested_iht_scenarios(plan)]
+        print(f"ok  sample IHT report  {len(render_iht_pdf(build_iht(plans))):,} bytes")
         print("CHECK PASSED")
         return 0
     finally:
@@ -115,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
 
     import webview  # pywebview
 
+    # Reports are saved to Documents\\Footes reports and opened in the PDF viewer.
+    os.environ["CASHFLOW_DESKTOP"] = "1"
     log.info("Starting %s on 127.0.0.1:%s", APP_NAME, port)
     server = start_server(port)
     # Reports and the import template are offered with a Save As box.
