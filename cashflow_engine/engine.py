@@ -34,6 +34,13 @@ Tax on pension withdrawals:
   amounts are limited by the lump sum allowance. Income tax thresholds stay
   frozen in cash terms until ``TaxRules.frozen_until`` and rise with inflation after.
 
+Gross forecasts (``growth_timing="on_opening"``, as Voyant's newer forecasts) use
+whole years and move the timing: scheduled withdrawals, and any surplus that is
+saved, happen before growth; a shortfall is paid first from the current account
+(the surplus pot) before growth, and from other pots after growth; contributions
+are paid in after growth. This reproduces Voyant's gross figures to within a few
+pounds a year.
+
 In the part-year, rates and amounts are scaled by the fraction of the year
 (days until the next birthday / 365). With flat tax, this ordering reproduces
 Voyant's published year-by-year figures to the pound; see
@@ -282,7 +289,11 @@ def project(plan: Plan) -> Forecast:
     # A net forecast takes income as already taxed and taxes each account at its flat rate.
     net_basis = getattr(a, "basis", "gross") == "net"
     f0 = 1.0 if whole_years else first_year_fraction(dob, plan.start_date)
-    unfreeze = max(0.0, (date(rules.frozen_until, 4, 6) - plan.start_date).days / 365.25)
+    # Thresholds are frozen for whole tax years: Voyant indexes a year's thresholds by the
+    # tax year its start date falls in, so they stay frozen up to the last frozen tax year
+    # (e.g. 2030/31 when frozen until April 2031) and rise with inflation from the next.
+    start_tax_year = plan.start_date.year - (1 if (plan.start_date.month, plan.start_date.day) < (4, 6) else 0)
+    unfreeze = max(0, rules.frozen_until - 1 - start_tax_year)
 
     def index(rate_or_none, elapsed: float) -> float:
         rate = infl if rate_or_none is None else rate_or_none
@@ -420,15 +431,16 @@ def project(plan: Plan) -> Forecast:
                 if status[aid] == "owned":
                     ays[aid].growth = g
 
-        if growth_first:
-            grow()
-
-        # 2. Contributions.
+        # 2. Contributions. In a gross forecast they are paid in after the year's growth.
         contributions = contributions_from_cashflow = 0.0
+        pending_contributions: list[tuple[str, float]] = []
         for c in plan.contributions:
             amt = amount(c)
             if amt:
-                bal[c.pot_id] += amt
+                if growth_first:
+                    pending_contributions.append((c.pot_id, amt))
+                else:
+                    bal[c.pot_id] += amt
                 base[c.pot_id] += amt
                 pys[c.pot_id].contributions += amt
                 contributions += amt
@@ -708,9 +720,26 @@ def project(plan: Plan) -> Forecast:
         # 6. Surplus or shortfall.
         surplus = (income - tax_on_income + net_withdrawals + event_funded + sales_to_cashflow
                    - expenses - event_costs - contributions_from_cashflow)
+        def pay_in_contributions() -> None:
+            for pid_, amt_ in pending_contributions:
+                bal[pid_] += amt_
+
+        # Gross forecasts (as Voyant's newer ones): scheduled withdrawals, and any surplus
+        # they leave that is saved, happen before the year's growth; a shortfall is drawn
+        # from savings after growth, at the end of the year.
         drawn_net = unfunded = 0.0
+        need = -surplus
+        if growth_first and surplus < 0:
+            # The year's cashflow runs through the current account (the pot surpluses are
+            # saved to), so a shortfall comes out of it first, before growth.
+            cash_pid = a.surplus_pot_id
+            if cash_pid in pots and need > 0.005:
+                got = take(cash_pid, need, "net", None, "shortfall")
+                drawn_net += got
+                need -= got
+            grow()
+            pay_in_contributions()
         if surplus < 0:
-            need = -surplus
             for pid in plan.withdrawal_order:
                 if need <= 0.005:
                     break
@@ -731,9 +760,12 @@ def project(plan: Plan) -> Forecast:
                 bal[a.surplus_pot_id] += saved
                 pys[a.surplus_pot_id].surplus_saved += saved
 
-        # 7. Growth (unless it was added on the opening balance).
+        # 7. Growth (for gross forecasts in a shortfall year it was added before drawing).
         if not growth_first:
             grow()
+        elif surplus >= 0:
+            grow()
+            pay_in_contributions()
         for pid in pots:
             pys[pid].closing = bal[pid]
             pys[pid].crystallised = cryst[pid]

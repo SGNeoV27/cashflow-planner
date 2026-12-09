@@ -97,3 +97,55 @@ def test_report_says_which_basis():
     for basis, label in (("gross", "Gross forecast"), ("net", "Net forecast")):
         text = "\n".join(pg.extract_text() for pg in PdfReader(BytesIO(render_pdf(build(plan(basis))))).pages)
         assert label in text
+
+
+def _gross_drawdown_plan(**kw):
+    # Made-up figures. 0% growth, so every pot falls by 2.5% a year in today's terms.
+    p = plan(pots=[Pot("cur", "Current account", PotType.CURRENT_ACCOUNT, 0, growth_rate=0.005),
+                   Pot("isa", "ISA", PotType.ISA, 100_000, growth_rate=0.0),
+                   Pot("sipp", "SIPP", PotType.PENSION, 50_000, growth_rate=0.0, tax_mode="uk")],
+             expenses=[Expense("Living", 10_000, start_age=55)], withdrawal_order=["cur", "isa", "sipp"],
+             withdrawals=[Withdrawal("UFPLS", 16_000, start_age=56, end_age=56, pot_id="sipp", basis="gross")])
+    p.assumptions.surplus_to_save, p.assumptions.surplus_pot_id = 1.0, "cur"
+    for k, v in kw.items():
+        setattr(p, k, v)
+    return p
+
+
+def test_gross_withdrawals_and_saved_surplus_come_before_growth():
+    # Voyant's gross forecasts: a scheduled withdrawal leaves the pot before the year's
+    # growth, and the surplus it leaves is saved before growth too.
+    rows = project(_gross_drawdown_plan()).rows
+    y0, y1 = rows[0], rows[1]
+    sipp0 = y0.pots["sipp"].closing
+    assert sipp0 == pytest.approx(50_000 * 0.975)
+    assert y1.pots["sipp"].closing == pytest.approx((sipp0 - 16_000) * 0.975, abs=0.01)
+    surplus = y1.surplus_deficit
+    assert surplus > 0
+    assert y1.pots["cur"].closing == pytest.approx(surplus * (1 + 0.005 - 0.025), abs=0.01)
+
+
+def test_gross_shortfall_comes_from_current_account_before_growth_then_other_pots_after():
+    rows = project(_gross_drawdown_plan(expenses=[Expense("Living", 4_000, start_age=55)])).rows
+    y1, y2 = rows[1], rows[2]
+    cur = y1.pots["cur"].closing
+    assert cur > 4_000
+    # The current account pays the year's spending first, then what is left grows.
+    assert y2.pots["cur"].closing == pytest.approx((cur - 4_000) * 0.98, abs=0.01)
+    assert y2.pots["isa"].closing == pytest.approx(y1.pots["isa"].closing * 0.975, abs=0.01)
+    # Once the current account is empty, other pots pay after growth (end of year).
+    p = _gross_drawdown_plan(withdrawals=[])
+    r0 = project(p).rows[0]
+    assert r0.pots["isa"].closing == pytest.approx(100_000 * 0.975 - 10_000, abs=0.01)
+
+
+def test_tax_thresholds_frozen_for_whole_tax_years():
+    # Frozen until April 2031: a year starting in tax year 2030/31 still uses the frozen
+    # allowance, and later years keep that same real value (no further erosion).
+    p = plan(start_date=date(2026, 12, 9), expenses=[], incomes=[
+        Income("Pension", 12_000, start_age=55, taxable=True, kind="other")])
+    rows = {r.year: r for r in project(p).rows}
+    pa = lambda n: 12_570 / 1.025 ** n
+    assert rows[2028].income_tax == pytest.approx((12_000 - pa(2)) * 0.2, abs=0.01)
+    assert rows[2030].income_tax == pytest.approx((12_000 - pa(4)) * 0.2, abs=0.01)
+    assert rows[2035].income_tax == pytest.approx(rows[2030].income_tax, abs=0.01)
