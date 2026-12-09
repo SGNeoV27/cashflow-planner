@@ -114,7 +114,9 @@ def capital_gains_tax(gains: float, taxable_income: float, rules: TaxRules, scal
     if taxable <= 0:
         return 0.0
     band_top = (rules.personal_allowance + rules.bands[0].upper) * scale
-    basic = min(taxable, max(0.0, band_top - taxable_income))
+    # Unused personal allowance can't be set against gains, so the basic rate
+    # band left is measured from the allowance upwards.
+    basic = min(taxable, max(0.0, band_top - max(taxable_income, rules.personal_allowance * scale)))
     return basic * rules.cgt_basic_rate + (taxable - basic) * rules.cgt_higher_rate
 
 

@@ -75,6 +75,13 @@ def render_xlsx(data: ReportData) -> bytes:
         [[r["name"], r["type"], r["value"], r["basis"], r["gross"], r["charges"], r["net"], r["fixed"],
           r["runs_out"] or "Never", "Yes" if r["managed"] else "No"] for r in data.pot_rows()])
 
+    if p.assets:
+        _sheet(wb, "Property", "Property and other assets", [
+            ("Property / asset", None, 28), ("Type", None, 22), ("Value (whole) £", MONEY, 15), ("Share owned", PCT, 11),
+            ("Your share £", MONEY, 15), ("Growth", None, 16), ("Plans", None, 50)],
+            [[r["name"], r["kind"], r["value"], r["share"], r["value"] * r["share"], r["growth"], r["plans"]]
+             for r in data.asset_rows()])
+
     _sheet(wb, "Charges", "Charges", [
         ("Account", None, 26), ("Charge", None, 36), ("Rate", None, 10), ("Fixed fee", None, 12),
         ("First year £", MONEY, 14), ("Whole plan £", MONEY, 14)],
@@ -103,6 +110,9 @@ def render_xlsx(data: ReportData) -> bytes:
         n = f.rows[0].tax_by_person[who]["name"]
         cols += [(f"{n} taxable income", MONEY, 15), (f"{n} income tax", MONEY, 13), (f"{n} CGT", MONEY, 11)]
     pot_cols = [(f"{pt.name} at end", MONEY, 16) for pt in p.pots]
+    if p.assets:
+        pot_cols += [(f"{x.name} at end", MONEY, 16) for x in p.assets]
+        pot_cols += [("Mortgages", MONEY, 13), ("Sale proceeds to cashflow", MONEY, 15), ("Net worth", MONEY, 15)]
     rows = []
     for r in f.rows:
         rows.append([r.year, r.age, r.fraction, r.savings_start, r.total_income, r.net_withdrawals,
@@ -111,7 +121,9 @@ def render_xlsx(data: ReportData) -> bytes:
                      r.tax_free_cash, r.surplus_deficit, r.unfunded_shortfall, r.overdraft, r.savings_end]
                     + [x for who in people for x in (r.tax_by_person[who]["taxable_income"],
                                                      r.tax_by_person[who]["income_tax"], r.tax_by_person[who]["cgt"])]
-                    + [r.pots[pt.id].closing for pt in p.pots])
+                    + [r.pots[pt.id].closing for pt in p.pots]
+                    + ([r.assets[x.id].closing for x in p.assets] + [r.liabilities, r.asset_sales, r.net_worth]
+                       if p.assets else []))
     _sheet(wb, "Year by year", "Year-by-year cashflow (today's money)", cols + pot_cols, rows)
 
     pot_detail = []

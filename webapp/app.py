@@ -52,6 +52,9 @@ def forecast_json(plan) -> dict:
         "pot_names": {p.id: p.name for p in plan.pots},
         "pot_types": {p.id: p.type.value for p in plan.pots},
         "pot_rates": f.pot_rates,
+        "asset_names": {x.id: x.name for x in plan.assets},
+        "asset_kinds": {x.id: x.kind for x in plan.assets},
+        "final_net_worth": f.final_net_worth,
         "totals": f.totals(),
         "rows": to_dict(f.rows),
     }

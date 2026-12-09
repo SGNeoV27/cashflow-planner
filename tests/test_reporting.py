@@ -151,3 +151,21 @@ def test_couple_report_shows_household_and_each_persons_tax():
     col = header.index("Sam Partner income tax")
     row = next(r for r in ws.iter_rows(values_only=True) if r[0] == r0.year)
     assert row[col] == pytest.approx(r0.tax_by_person["partner"]["income_tax"])
+
+
+def test_property_shown_in_pdf_and_excel():
+    from cashflow_engine import Asset
+    p = sample_plan()
+    p.assets = [Asset("home", "Family home", value=600_000, growth_rate=0.03, mortgage=100_000, mortgage_end_age=70),
+                Asset("btl", "Rental flat", kind="buy_to_let", value=240_000, share=0.5, sell_age=75, sale_pot_id="cash")]
+    data = build(p)
+    f = data.forecast
+    text = "".join(pg.extract_text() for pg in PdfReader(BytesIO(render_pdf(data))).pages)
+    assert "Your property and other assets" in text and "Rental flat" in text
+    assert money(f.final_net_worth) in text
+    wb = load_workbook(BytesIO(render_xlsx(data)))
+    assert [c.value for c in wb["Property"]["A"]][3:5] == ["Family home", "Rental flat"]
+    ws = wb["Year by year"]
+    head = [c.value for c in ws[3]]
+    last = [c.value for c in ws[3 + len(f.rows)]]
+    assert last[head.index("Net worth")] == pytest.approx(f.rows[-1].net_worth)

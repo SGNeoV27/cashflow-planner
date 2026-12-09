@@ -19,6 +19,12 @@ the first year is the part-year until the next birthday):
    ``surplus_to_save`` of it is saved.
 7. Each pot grows at its real gross growth rate on its balance after the steps above.
 
+Property and other assets (``plan.assets``) are not drawn on for spending. They
+grow at their own rate (or with inflation), are shown as net worth beside the
+savings, and can be bought or sold: a sale (after income, before withdrawals)
+pays its proceeds into an account or the year's cashflow; a purchase is paid
+like a life event. Incomes and expenses tied to an asset stop when it is sold.
+
 Tax on pension withdrawals:
 * Pots with ``tax_mode="flat"`` are taxed at their flat ``tax_rate`` (as Voyant does).
 * Pots with ``tax_mode="uk"`` are taxed under UK income tax, alongside the
@@ -59,9 +65,26 @@ class PotYear:
     gains: float = 0.0  # capital gains realised (CGT pots)
     cost_basis: float = 0.0  # base cost at the end of the year (CGT pots)
     surplus_saved: float = 0.0
+    asset_sales: float = 0.0  # property sale proceeds paid in
     growth: float = 0.0
     closing: float = 0.0
     crystallised: float = 0.0
+
+
+@dataclass
+class AssetYear:
+    """A property or other asset in one year: the clients' share, in today's terms."""
+
+    opening: float  # 0 if not owned at the start of the year
+    growth: float = 0.0
+    closing: float = 0.0  # 0 once sold
+    mortgage: float = 0.0  # debt outstanding at the end of the year
+    bought: float = 0.0  # price paid this year
+    sold: float = 0.0  # sale price this year
+    sale_costs: float = 0.0
+    mortgage_repaid: float = 0.0  # mortgage cleared from the sale
+    cgt: float = 0.0
+    proceeds: float = 0.0  # net proceeds after costs, mortgage and CGT
 
 
 @dataclass
@@ -93,6 +116,14 @@ class YearRow:
     # Each person's own tax: {"client": {...}, "partner": {...}}.
     tax_by_person: dict[str, dict] = field(default_factory=dict)
     pots: dict[str, PotYear] = field(default_factory=dict)
+    # Property and other assets, and net worth (savings + assets - mortgages).
+    assets: dict[str, AssetYear] = field(default_factory=dict)
+    asset_value: float = 0.0  # end of year
+    liabilities: float = 0.0  # mortgages outstanding at the end of the year
+    asset_sales: float = 0.0  # net sale proceeds paid into the cashflow (not into an account)
+    asset_purchases: float = 0.0
+    net_worth_start: float = 0.0  # savings_start + assets - mortgages at the start of the year
+    net_worth: float = 0.0  # savings_end + asset_value - liabilities
 
 
 @dataclass
@@ -139,7 +170,20 @@ class Forecast:
             "cgt": sum(r.cgt for r in self.rows),
             "ni": sum(r.national_insurance for r in self.rows),
             "events": sum(r.event_costs for r in self.rows),
+            "asset_purchases": sum(r.asset_purchases for r in self.rows),
+            "asset_sale_cgt": sum(a.cgt for r in self.rows for a in r.assets.values()),
         }
+
+    @property
+    def final_net_worth(self) -> float:
+        return self.rows[-1].net_worth if self.rows else self.final_savings
+
+    def asset_sale_age(self, asset_id: str) -> int | None:
+        for r in self.rows:
+            ay = r.assets.get(asset_id)
+            if ay and ay.sold:
+                return r.age
+        return None
 
 
 def age_on(dob: date, on: date) -> int:
@@ -240,6 +284,32 @@ def project(plan: Plan) -> Forecast:
         rate = infl if rate_or_none is None else rate_or_none
         return (1 + _real(rate, infl, method)) ** elapsed
 
+    # Property and other assets: the owned share's value in today's terms. It
+    # moves every year, owned or not, so a later purchase is at the grown price.
+    assets = {x.id: x for x in getattr(plan, "assets", None) or []}
+    av = {aid: float(x.owned_value) for aid, x in assets.items()}
+    mort_cash = {aid: float(x.mortgage or 0.0) for aid, x in assets.items()}  # cash amount owed
+
+    def owner_age(owner, on: date) -> int:
+        if plan.partner and owner_role(owner, plan) == "partner":
+            return age_on(plan.partner.date_of_birth, on)
+        return age_on(dob, on)
+
+    status: dict[str, str] = {}
+    for aid, x in assets.items():
+        a0 = owner_age(x.owner, plan.start_date)
+        status[aid] = "future" if x.buy_age is not None and x.buy_age >= a0 else "owned"
+        if x.sell_age is not None and x.sell_age < a0:
+            status[aid] = "sold"
+
+    def default_cash_pot() -> str | None:
+        if a.surplus_pot_id in pots:
+            return a.surplus_pot_id
+        for p in plan.pots:
+            if p.type in (PotType.CURRENT_ACCOUNT, PotType.CASH):
+                return p.id
+        return plan.pots[0].id if plan.pots else None
+
     rows: list[YearRow] = []
     elapsed = 0.0
     for age in range(start_age, a.end_age):
@@ -253,6 +323,18 @@ def project(plan: Plan) -> Forecast:
             ye = _birthday(dob, dob.year + age + 1)
         savings_start = sum(bal.values()) - overdraft
         pys = {pid: PotYear(opening=bal[pid]) for pid in bal}
+        defl = (1 + infl) ** -elapsed  # cash amounts in today's terms
+        a_age = {aid: owner_age(x.owner, ys) for aid, x in assets.items()}
+        buying = {aid for aid, x in assets.items() if status[aid] == "future" and a_age[aid] >= x.buy_age}
+        selling = {aid for aid, x in assets.items() if status[aid] in ("owned", "future")
+                   and x.sell_age is not None and a_age[aid] >= x.sell_age}
+        ays = {aid: AssetYear(opening=av[aid] if status[aid] == "owned" else 0.0,
+                              mortgage=mort_cash[aid] * defl if status[aid] == "owned" else 0.0)
+               for aid in assets}
+        mortgage_start = sum(y.mortgage for y in ays.values())
+        # Items tied to an asset run while it is owned: from the year it is bought,
+        # up to (not including) the year it is sold.
+        tied_on = {aid for aid in assets if (status[aid] == "owned" or aid in buying) and aid not in selling}
         frozen_years = min(elapsed, unfreeze)
         tax_scale = (1 + infl) ** -frozen_years * f
         # The CGT annual exempt amount has no date to start rising, so it shrinks every year.
@@ -297,6 +379,8 @@ def project(plan: Plan) -> Forecast:
 
         def portion(item) -> float:
             """How much of the item's annual amount falls in this plan year."""
+            if getattr(item, "asset_id", None) in assets and item.asset_id not in tied_on:
+                return 0.0
             if item.start_date or item.end_date:
                 if item.frequency == Frequency.ONE_OFF:
                     d = item.start_date
@@ -323,6 +407,11 @@ def project(plan: Plan) -> Forecast:
                 if bal[pid] + g != bal[pid]:
                     scale_pot(pid, bal[pid] + g)
                 pys[pid].growth = g
+            for aid, x in assets.items():
+                g = av[aid] * _real(infl if x.growth_rate is None else x.growth_rate, infl, method) * f
+                av[aid] += g
+                if status[aid] == "owned":
+                    ays[aid].growth = g
 
         if growth_first:
             grow()
@@ -504,6 +593,38 @@ def project(plan: Plan) -> Forecast:
                 py.drawn_for_shortfall_gross += gross
             return net
 
+        # 3b. Property and other assets sold this year.
+        sales_to_cashflow = 0.0
+        for aid in selling:
+            x, ay = assets[aid], ays[aid]
+            if status[aid] == "future":  # bought and sold in the same year: nothing to sell
+                status[aid] = "sold"
+                continue
+            price = av[aid]
+            costs = price * (x.sale_costs or 0.0)
+            owed = mort_cash[aid] * defl
+            cgt = 0.0
+            if x.kind != "main_residence" and x.cost_basis is not None and not net_basis:
+                gain = max(0.0, price - costs - x.cost_basis * defl)
+                if gain:
+                    parts = cgt_parts(gain, x.owner)
+                    cgt = sum(parts.values())
+                    for who, sh in shares(x.owner).items():
+                        gs[who]["gains"] += gain * sh
+                        gs[who]["cgt"] += parts[who]
+            proceeds = price - costs - owed - cgt
+            ay.sold, ay.sale_costs, ay.mortgage_repaid, ay.cgt, ay.proceeds = price, costs, owed, cgt, proceeds
+            ay.mortgage = 0.0
+            mort_cash[aid] = 0.0
+            status[aid] = "sold"
+            target = x.sale_pot_id if x.sale_pot_id in pots else default_cash_pot()
+            if proceeds > 0 and target:
+                bal[target] += proceeds
+                base[target] += proceeds
+                pys[target].asset_sales += proceeds
+            else:
+                sales_to_cashflow += proceeds
+
         # 4. Scheduled withdrawals.
         net_withdrawals = 0.0
         for w in plan.withdrawals:
@@ -525,9 +646,25 @@ def project(plan: Plan) -> Forecast:
             event_funded += got
             events.append({"name": ev.name, "kind": ev.kind, "amount": amt, "pot_id": ev.pot_id,
                            "from_pot": got, "from_cashflow": amt - got})
+        # Property and other assets bought this year: the price less any mortgage.
+        purchases = 0.0
+        for aid in buying:
+            x, ay = assets[aid], ays[aid]
+            # A mortgage on a later purchase is entered in today's money at the purchase.
+            mort_cash[aid] = (x.mortgage or 0.0) / defl
+            owed = x.mortgage or 0.0
+            cost = max(0.0, av[aid] - owed)
+            got = take(x.buy_pot_id, cost, "net", None, "event") if x.buy_pot_id in pots else 0.0
+            event_costs += cost
+            event_funded += got
+            purchases += cost
+            ay.bought = av[aid]
+            status[aid] = "owned" if aid not in selling else "sold"
+            events.append({"name": f"Buy {x.name}", "kind": "property_purchase", "amount": cost, "pot_id": x.buy_pot_id,
+                           "from_pot": got, "from_cashflow": cost - got})
 
         # 6. Surplus or shortfall.
-        surplus = (income - tax_on_income + net_withdrawals + event_funded
+        surplus = (income - tax_on_income + net_withdrawals + event_funded + sales_to_cashflow
                    - expenses - event_costs - contributions_from_cashflow)
         drawn_net = unfunded = 0.0
         if surplus < 0:
@@ -563,6 +700,21 @@ def project(plan: Plan) -> Forecast:
             base[pid] /= (1 + infl) ** f
             pys[pid].cost_basis = base[pid]
         overdraft *= 1 + _real(a.overdraft_rate, infl, method) * f
+        # Mortgages: repaid evenly until the end age, or interest-only.
+        end_defl = (1 + infl) ** -(elapsed + f)
+        for aid, x in assets.items():
+            ay = ays[aid]
+            if status[aid] != "owned":
+                ay.closing = 0.0
+                ay.mortgage = 0.0
+                continue
+            if x.mortgage_end_age is not None and mort_cash[aid] > 0:
+                left = x.mortgage_end_age - a_age[aid]
+                mort_cash[aid] = 0.0 if left <= f else mort_cash[aid] * (1 - f / left)
+            ay.closing = av[aid]
+            ay.mortgage = mort_cash[aid] * end_defl
+        asset_value = sum(y.closing for y in ays.values())
+        liabilities = sum(y.mortgage for y in ays.values())
 
         total_income_tax = sum(t["tax"] for t in ts.values())
         total_ni = sum(ni.values())
@@ -602,6 +754,13 @@ def project(plan: Plan) -> Forecast:
                 events=events,
                 tax_bands=breakdown.bands if breakdown else [],
                 pots=pys,
+                assets=ays,
+                asset_value=asset_value,
+                liabilities=liabilities,
+                asset_sales=sales_to_cashflow,
+                asset_purchases=purchases,
+                net_worth_start=savings_start + sum(y.opening for y in ays.values()) - mortgage_start,
+                net_worth=sum(bal.values()) - overdraft + asset_value - liabilities,
             )
         )
         # The lump sum allowance is frozen in cash terms, so it shrinks in today's terms.

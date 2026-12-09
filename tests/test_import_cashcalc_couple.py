@@ -92,3 +92,12 @@ def test_owners_map_to_client_partner_or_joint(ff):
     assert row.total_income == pytest.approx((20_000 + 30_000 + 9_000 + jo_income) * row.fraction, rel=1e-3)
     assert set(row.tax_by_person) == {"client", "partner"}
     assert row.income_tax == pytest.approx(sum(p["income_tax"] for p in row.tax_by_person.values()))
+
+
+def test_home_imported_as_a_joint_main_residence(ff):
+    plan = to_plan(ff, date(2026, 12, 1))
+    [home] = plan.assets
+    assert (home.name, home.kind, home.value, home.owner) == ("Home", "main_residence", 500_000, "joint")
+    # The mortgage is on an investment property, so it isn't put against the home.
+    assert home.mortgage == 0
+    assert any("needs setting against the right property" in w for w in ff.warnings)

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 LISTS = {
     "pots": "Account", "incomes": "Income", "expenses": "Spending", "contributions": "Contribution",
     "withdrawals": "Withdrawal", "events": "Life event", "one_off_charges": "One-off charge",
+    "assets": "Property / asset",
 }
 # Single values (dotted paths) worth carrying across. The plan name never is.
 SECTIONS = ("client", "partner", "assumptions")
@@ -61,7 +62,7 @@ def _keys(items: list[dict], list_name: str) -> list[str]:
     seen: dict[str, int] = {}
     out = []
     for it in items:
-        base = str(it.get("id")) if list_name == "pots" and it.get("id") else str(it.get("name", ""))
+        base = str(it.get("id")) if list_name in ("pots", "assets") and it.get("id") else str(it.get("name", ""))
         n = seen.get(base, 0)
         seen[base] = n + 1
         out.append(base if n == 0 else f"{base} #{n + 1}")

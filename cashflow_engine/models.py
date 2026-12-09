@@ -195,6 +195,9 @@ class CashflowItem:
     # whose income tax it counts towards, and a partner's item uses the
     # partner's age for start_age and end_age.
     owner: str | None = None
+    # Tied to a property or other asset (e.g. rent from it, or its running
+    # costs): the item stops once the asset is sold and starts once it's bought.
+    asset_id: str | None = None
 
     def active(self, age: int) -> bool:
         if self.frequency == Frequency.ONE_OFF:
@@ -236,6 +239,68 @@ class Withdrawal(CashflowItem):
     pot_id: str = ""
     basis: str = "net"  # "net": amount received after tax; "gross": amount taken before tax
     method: str | None = None  # pensions: "ufpls" | "drawdown" | "tax_free_cash"; None = pot's default
+
+
+ASSET_KINDS = {
+    "main_residence": "Main residence",
+    "second_home": "Second / holiday home",
+    "buy_to_let": "Buy to let",
+    "commercial": "Commercial property",
+    "land": "Land",
+    "business": "Business interest",
+    "chattels": "Chattels and possessions",
+    "other": "Other asset",
+}
+
+# Kinds of asset that are property (for CGT and reporting).
+PROPERTY_KINDS = {"main_residence", "second_home", "buy_to_let", "commercial", "land"}
+
+
+@dataclass
+class Asset:
+    """Property or another asset that is not drawn on to fund spending.
+
+    It is shown alongside the savings and investments (as net worth) and is
+    counted for inheritance tax. ``value`` is the whole asset's market value
+    today; ``share`` is the part the client and partner own (0.5 for a half
+    share with someone outside the plan). Growth is nominal, like a pot's;
+    ``None`` means it keeps pace with inflation.
+
+    ``mortgage`` is the debt secured on it (the clients' share), in pounds
+    today. It is repaid evenly until ``mortgage_end_age`` (any repayments belong
+    in Expenditure), or stays as it is, interest-only, if there's no end age.
+
+    An asset bought later has ``buy_age``: its price (at today's value, grown
+    at its rate) is paid from ``buy_pot_id`` or from the cashflow. An asset sold
+    has ``sell_age``: the proceeds, after ``sale_costs`` (a % of the price), the
+    mortgage, and CGT on investment property in a gross forecast, are paid into
+    ``sale_pot_id``, or into the cashflow for the year if no account is chosen.
+    """
+
+    id: str
+    name: str
+    kind: str = "main_residence"
+    value: float = 0.0
+    share: float = 1.0
+    owner: str | None = None  # "client", "partner", "joint"
+    growth_rate: float | None = None  # nominal; None = inflation
+    mortgage: float = 0.0
+    mortgage_end_age: int | None = None
+    buy_age: int | None = None
+    buy_pot_id: str | None = None
+    sell_age: int | None = None
+    sale_costs: float = 0.0
+    sale_pot_id: str | None = None
+    # Base cost for CGT on a sale (investment property only). None = no gain.
+    cost_basis: float | None = None
+
+    @property
+    def is_property(self) -> bool:
+        return self.kind in PROPERTY_KINDS
+
+    @property
+    def owned_value(self) -> float:
+        return self.value * self.share
 
 
 EVENT_KINDS = ["property_purchase", "home_improvements", "vehicle", "gift", "care", "healthcare", "other"]
@@ -304,6 +369,8 @@ class Plan:
     withdrawals: list[Withdrawal] = field(default_factory=list)
     one_off_charges: list[OneOffCharge] = field(default_factory=list)
     events: list[LifeEvent] = field(default_factory=list)
+    # Property and other assets that aren't drawn on for spending.
+    assets: list[Asset] = field(default_factory=list)
     # Pots drawn, in order, to cover a shortfall. Pots not listed are never drawn.
     withdrawal_order: list[str] = field(default_factory=list)
     assumptions: Assumptions = field(default_factory=Assumptions)
@@ -315,6 +382,12 @@ class Plan:
             if p.id == pot_id:
                 return p
         raise KeyError(f"No pot with id {pot_id!r}")
+
+    def asset(self, asset_id: str) -> Asset:
+        for a in self.assets:
+            if a.id == asset_id:
+                return a
+        raise KeyError(f"No asset with id {asset_id!r}")
 
 
 # How each forecast basis is calculated, matching Voyant's two kinds of forecast:

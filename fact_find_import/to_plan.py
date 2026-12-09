@@ -11,7 +11,7 @@ import re
 from datetime import date
 
 from cashflow_engine.models import apply_basis
-from cashflow_engine import Assumptions, Expense, FirmDefaults, Frequency, Income, Person, Plan, Pot, PotType
+from cashflow_engine import Asset, Assumptions, Expense, FirmDefaults, Frequency, Income, Person, Plan, Pot, PotType
 
 from .factfind import FactFind
 from .text import month_year
@@ -20,6 +20,31 @@ KIND_TO_POT = {
     "pension": PotType.PENSION, "isa": PotType.ISA, "gia": PotType.GIA,
     "cash": PotType.CASH, "other": PotType.OTHER,
 }
+
+def asset_kind(description: str, has_home: bool) -> str:
+    """Guess an asset's kind from its description; the first home is the main residence."""
+    d = description.lower()
+    if re.search(r"buy.?to.?let|\bbtl\b|rental|let property|tenant", d):
+        return "buy_to_let"
+    if re.search(r"holiday|second home|caravan|villa|apartment abroad", d):
+        return "second_home"
+    if re.search(r"commercial|office|shop|warehouse", d):
+        return "commercial"
+    if re.search(r"\bland\b|field|plot", d):
+        return "land"
+    if re.search(r"business|shares in|company", d):
+        return "business"
+    if re.search(r"car|vehicle|jewel|art|chattel|content|boat|watch", d):
+        return "chattels"
+    if re.search(r"home|house|residence|property|flat|bungalow|cottage", d):
+        return "second_home" if has_home else "main_residence"
+    return "other"
+
+
+def money_value(text) -> float | None:
+    m = re.search(r"-?[\d,]+(?:\.\d+)?", str(text or ""))
+    return float(m.group().replace(",", "")) if m else None
+
 
 # Kept for older callers: import defaults are now the firm defaults.
 ImportDefaults = FirmDefaults
@@ -133,6 +158,39 @@ def to_plan(ff: FactFind, start_date: date, date_of_birth: date | None = None,
 
     incomes = [income(i) for i in current(ff.incomes, "Incomes")]
 
+    assets: list[Asset] = []
+    used_ids: set[str] = set()
+    for x in ff.other_assets:
+        kind = asset_kind(x.description, any(a.kind == "main_residence" for a in assets))
+        assets.append(Asset(_slug(x.description or "asset", used_ids), x.description or "Asset", kind=kind,
+                            value=x.value, owner=role(x.owner),
+                            cost_basis=x.original_value if kind not in ("main_residence", "chattels") else None))
+    # A mortgage's outstanding balance goes against the main residence (the
+    # repayments are already in Expenditure).
+    for r in ff.liabilities:
+        what = (r.get("Type") or r.get("Description") or "").lower()
+        owed = next((money_value(v) for k, v in r.items() if k.startswith("Outstanding") and v), None)
+        if "mortgage" not in what or not owed:
+            continue
+        investment = re.search(r"invest|buy.?to.?let|btl|rental", what)
+        fits = [a for a in assets if (a.kind != "main_residence" if investment else a.kind == "main_residence")
+                and a.kind not in ("chattels", "business") and not a.mortgage]
+        if len(fits) == 1:
+            home = fits[0]
+            home.mortgage = owed
+            final = month_year(next((v for k, v in r.items() if k.startswith("Final") and v), None) or "")
+            if final:
+                home.mortgage_end_age = age_at_start(dob) + max(0, final.year - start_date.year)
+            ff.warn(f"Mortgage: {owed:,.0f} outstanding was set against {home.name}"
+                    + (f", repaid by age {home.mortgage_end_age}" if home.mortgage_end_age else
+                       "; add the age it is repaid by, or leave blank for interest-only"))
+        else:
+            ff.warn(f"Mortgage: {owed:,.0f} outstanding ({r.get('Type') or 'mortgage'}) needs setting "
+                    "against the right property by hand")
+    if assets:
+        ff.warn("Property and other assets were imported with growth at inflation; check their types, "
+                "share owned and growth")
+
     rank = {k: n for n, k in enumerate(d.withdrawal_order)}
     order = [p.id for p in sorted(pots, key=lambda p: rank.get(p.type.value, 99))]
 
@@ -150,6 +208,7 @@ def to_plan(ff: FactFind, start_date: date, date_of_birth: date | None = None,
         partner=partner,
         start_date=start_date,
         pots=pots,
+        assets=assets,
         incomes=incomes,
         expenses=expenses,
         withdrawal_order=order,

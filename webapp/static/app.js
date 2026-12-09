@@ -8,9 +8,12 @@ const pct = (v) => (v == null ? "" : +(v * 100).toFixed(4));
 const POT_TYPES = ["current_account", "cash", "isa", "gia", "pension", "other"];
 const POT_LABELS = { current_account: "Current account", cash: "Cash", isa: "ISA", gia: "GIA", pension: "Pension", other: "Other" };
 const FREQS = ["weekly", "monthly", "quarterly", "annual", "one_off"];
+const ASSET_COLOURS = ["#6b4f3a", "#a67c52", "#c9a66b", "#8a7967", "#5c5346"];
 const COLOURS = ["#1f5f8b", "#3d9970", "#e0a030", "#8e5ea2", "#c0504d", "#4bacc6", "#7f7f7f", "#9bbb59"];
 
 const INCOME_KINDS = ["employment", "self_employment", "state_pension", "db_pension", "rental", "investment", "other"];
+const ASSET_KINDS = { main_residence: "Main residence", second_home: "Second / holiday home", buy_to_let: "Buy to let", commercial: "Commercial property",
+  land: "Land", business: "Business interest", chattels: "Chattels / possessions", other: "Other asset" };
 const EVENT_KINDS = ["property_purchase", "home_improvements", "vehicle", "gift", "care", "healthcare", "other"];
 const CHARGE_KINDS = { fmc: "Fund management (FMC/OCF)", platform: "Platform", dfm: "DFM", transaction: "Transaction costs", adviser: "Adviser (managed only)", other: "Other ongoing", fixed: "Fixed annual fee" };
 const FIRM_KINDS = ["adviser"];
@@ -191,7 +194,7 @@ function reviewView() {
       <tr><th>Type</th><th>Name</th><th class="num">Value</th></tr>
       ${ff.holdings.map((h) => `<tr><td>${esc(POT_LABELS[h.kind] || h.kind)}</td><td>${esc(h.name)}</td><td class="num">${gbp(h.value)}</td></tr>`).join("")}
       <tr><th colspan="2">Total</th><th class="num">${gbp(ff.holdings.reduce((a, h) => a + h.value, 0))}</th></tr></table>
-      ${ff.other_assets.length ? `<h2 style="margin-top:12px">Other assets (not in the forecast)</h2><table>${ff.other_assets.map((a) =>
+      ${ff.other_assets.length ? `<h2 style="margin-top:12px">Property and other assets</h2><p class="muted" style="font-size:12px">Added to the plan as property / assets (shown as net worth, not drawn on for spending).</p><table>${ff.other_assets.map((a) =>
         `<tr><td>${esc(a.description)}</td><td class="num">${gbp(a.value)}</td></tr>`).join("")}</table>` : ""}</div>
     <div class="panel"><h2>Income and expenditure</h2><table>
       <tr><th>Item</th><th>Type</th><th class="num">Amount</th><th>Frequency</th><th class="num">Per year</th></tr>
@@ -264,7 +267,7 @@ function bindPlatforms(list, root, changed) {
 }
 
 // ---------------------------------------------------------------- plan editor
-const OWNER_TABS = ["pots", "incomes", "expenses", "contributions", "withdrawals", "events"];
+const OWNER_TABS = ["pots", "assets", "incomes", "expenses", "contributions", "withdrawals", "events"];
 const ITEM_COLS = [
   ["name", "Description", "text"], ["amount", "Amount £", "num"], ["frequency", "Frequency", FREQS],
   ["start_age", "From age", "int"], ["end_age", "To age", "int?"], ["inflation", "Increase %", "pct?"], ["category", "Category", "text?"]];
@@ -279,9 +282,15 @@ const SPECS = {
     blank: () => ({ id: "pot" + Date.now().toString(36), name: "New pot", type: "isa", value: 0, growth_rate: growthFor(SETTINGS, { type: "isa" }), growth_custom: false,
       atr: SETTINGS.default_atr, charge_rate: 0, charges: JSON.parse(JSON.stringify(SETTINGS.charges.isa || [])), tax_rate: 0, tax_mode: "flat", withdrawal_method: "ufpls", crystallised: 0, owner: null,
       managed: false, transfer: false, initial_fee: SETTINGS.initial_fee, cost_basis: null, platform: SETTINGS.default_platform, wrapper: null }) },
-  incomes: { title: "Income", cols: [...ITEM_COLS.slice(0, 6), ["kind", "Type", INCOME_KINDS], ["taxable", "Taxable (gross)", "bool"], ...DATE_COLS],
+  assets: { title: "Property and other assets", cols: [["name", "Name", "text"], ["kind", "Type", ASSET_KINDS], ["value", "Value £ (whole)", "num"], ["share", "Share owned %", "pct"],
+    ["growth_rate", "Growth %", "pct?"], ["mortgage", "Mortgage £", "num"], ["mortgage_end_age", "Mortgage repaid by age", "int?"],
+    ["buy_age", "Buy at age", "int?"], ["buy_pot_id", "Paid from", "pot?"], ["sell_age", "Sell at age", "int?"], ["sale_costs", "Selling costs %", "pct"],
+    ["sale_pot_id", "Proceeds into", "potcash"], ["cost_basis", "Base cost £ (CGT)", "num?"]],
+    blank: () => ({ id: "asset" + Date.now().toString(36), name: "Main residence", kind: "main_residence", value: 0, share: 1, owner: null, growth_rate: null,
+      mortgage: 0, mortgage_end_age: null, buy_age: null, buy_pot_id: null, sell_age: null, sale_costs: 0, sale_pot_id: null, cost_basis: null }) },
+  incomes: { title: "Income", cols: [...ITEM_COLS.slice(0, 6), ["kind", "Type", INCOME_KINDS], ["taxable", "Taxable (gross)", "bool"], ["asset_id", "Tied to asset", "asset?"], ...DATE_COLS],
     blank: (p) => ({ name: "Income", amount: 0, frequency: "annual", start_age: startAge(p), end_age: null, inflation: null, category: null, kind: "other", taxable: false }) },
-  expenses: { title: "Expenditure", cols: ITEM_COLS, blank: (p) => ({ name: "Expense", amount: 0, frequency: "monthly", start_age: startAge(p), end_age: null, inflation: null, category: null }) },
+  expenses: { title: "Expenditure", cols: [...ITEM_COLS, ["asset_id", "Tied to asset", "asset?"]], blank: (p) => ({ name: "Expense", amount: 0, frequency: "monthly", start_age: startAge(p), end_age: null, inflation: null, category: null }) },
   contributions: { title: "Contributions", cols: [...ITEM_COLS.slice(0, 6), ["pot_id", "Into", "pot"], ["external", "From outside plan", "bool"]],
     blank: (p) => ({ name: "Contribution", amount: 0, frequency: "monthly", start_age: startAge(p), end_age: p.client.retirement_age, inflation: null, category: null, pot_id: p.pots[0]?.id, external: false }) },
   withdrawals: { title: "Scheduled withdrawals", cols: [...ITEM_COLS.slice(0, 6), ["pot_id", "From", "pot"], ["basis", "Amount is", { net: "Net (after tax)", gross: "Gross (before tax)" }],
@@ -323,6 +332,7 @@ async function planView(cid, name) {
   const base = JSON.parse(JSON.stringify(plan));
   let chargePot = null;
   plan.events ||= [];
+  plan.assets ||= [];
   if (!plan.assumptions.atr_returns || !Object.keys(plan.assumptions.atr_returns).length)
     plan.assumptions.atr_returns = Object.fromEntries(Object.entries(SETTINGS.atr_table).map(([k, v]) => [k, { ...v }]));
   plan.assumptions.return_scenario ||= "central";
@@ -333,6 +343,7 @@ async function planView(cid, name) {
     incomes: "Tick 'Taxable' for income entered before tax (employment, State Pension, DB pensions, rental): income tax is worked out for you. Leave unticked for amounts already net of tax. Increase blank = rises with inflation. An exact date overrides the age.",
     expenses: "Increase blank = rises with inflation (keeps its value in today's terms). One-off items happen once, at the 'from' age.",
     withdrawals: "Income taken from a pot on a schedule. 'Net' means the amount the client receives after tax: the gross withdrawal is worked out. To have pensions automatically top up spending instead (for example, less once the State Pension starts), leave this empty and put the pension in the withdrawal order.",
+    assets: "Property and other assets aren't drawn on to pay for spending; they're shown as net worth beside the savings, and count for inheritance tax. Value is the whole property's value today; Share owned is the clients' part (e.g. 50% of a flat owned with a son). Growth blank = rises with inflation. The mortgage is the clients' share of the debt: repaid evenly by the age given (put the repayments in Expenditure), or interest-only if blank. To sell, give an age: the proceeds after costs, the mortgage and CGT (investment property, if a base cost is given) go into the chosen account, or the first cash account. To buy later, give an age and where the money comes from (the price less any mortgage). Tie rent or running costs to an asset on the Income and Expenditure tabs so they stop when it's sold.",
     events: "Events are shown on the charts and in the report. 'Paid from' a pot takes the money straight from that pot; 'Cashflow' adds it to spending, funded in the withdrawal order. Untick 'Rises with inflation' for a fixed cash amount.",
   };
   function chargesEditor(pot) {
@@ -409,7 +420,7 @@ async function planView(cid, name) {
       </div>
       <div class="sticky">
         <div class="panel"><div class="kpis" id="kpis"></div>
-          <div class="tabs"><button data-ch="wealth" class="on">Total wealth</button><button data-ch="pension">Pensions</button><button data-ch="ie">Income vs expenditure</button></div>
+          <div class="tabs"><button data-ch="wealth" class="on">Total wealth</button><button data-ch="pension">Pensions</button><button data-ch="networth">Net worth</button><button data-ch="ie">Income vs expenditure</button></div>
           <div class="chart"><canvas id="ch"></canvas></div>
           <p class="muted" style="font-size:12px;margin:6px 0 0">Click a year on the chart or in the table to see its figures.</p></div>
         <div class="panel" id="detail"><p class="muted">Select a year.</p></div>
@@ -433,7 +444,7 @@ async function planView(cid, name) {
     if (t === "num") return +v || 0;
     if (t === "num?") return v === "" ? null : +v;
     if (t === "bool") return el.checked;
-    if (t === "pot" || t === "pot?" || t === "portfolio" || t === "product" || t === "date?" || t === "platform" || t === "wrapper" || t === "owner") return v || null;
+    if (t === "pot" || t === "pot?" || t === "potcash" || t === "asset?" || t === "portfolio" || t === "product" || t === "date?" || t === "platform" || t === "wrapper" || t === "owner") return v || null;
     if (t === "inflbool") return el.checked ? null : 0;
     if (t === "growth") return v === "" ? 0 : +v / 100;
     if (t === "atr") return v === "" ? null : +v;
@@ -517,6 +528,8 @@ async function planView(cid, name) {
       if (t === "owner") { const first = (n) => esc((n || "").split(" ")[0] || n || ""); const cur = v || "client";
         return `<select ${at}>${[["client", first(plan.client.name) || "Client"], ["partner", first(plan.partner.name) || "Partner"], ["joint", "Joint"]]
           .map(([o, l]) => `<option value="${o}" ${o === cur ? "selected" : ""}>${l}</option>`).join("")}</select>`; }
+      if (t === "potcash") return `<select ${at}><option value="">First cash account</option>${potOpts(v)}</select>`;
+      if (t === "asset?") return `<select ${at}><option value="">–</option>${plan.assets.map((x) => `<option value="${esc(x.id)}" ${x.id === v ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>`;
       if (t === "pot?") return `<select ${at}><option value="">Cashflow (withdrawal order)</option>${potOpts(v)}</select>`;
       if (t === "date?") return `<input type="date" ${at} value="${esc(v ?? "")}" style="width:140px">`;
       if (t === "inflbool") return `<input type="checkbox" ${at} ${v == null ? "checked" : ""}>`;
@@ -614,6 +627,8 @@ async function planView(cid, name) {
       <div class="kpi"><span>Savings today</span><b>${gbp(f.rows[0]?.savings_start)}</b></div>
       ${retRow ? `<div class="kpi"><span>At retirement (${ret})</span><b>${gbp(retRow.savings_start)}</b></div>` : ""}
       <div class="kpi"><span>At age ${f.final_age}</span><b class="${f.final_savings < 0 ? "neg" : ""}">${gbp(f.final_savings)}</b></div>
+      ${plan.assets.length ? `<div class="kpi"><span>Net worth today</span><b>${gbp(f.rows[0]?.net_worth_start)}</b></div>
+        <div class="kpi"><span>Net worth at ${f.final_age}</span><b class="${f.final_net_worth < 0 ? "neg" : ""}">${gbp(f.final_net_worth)}</b></div>` : ""}
       <div class="kpi"><span>Money runs out</span><b class="${f.assets_run_out_at ? "neg" : ""}">${f.assets_run_out_at ? "Age " + f.assets_run_out_at : "Never"}</b></div>`
       + `<div class="kpi"><span>Total charges</span><b>${gbp(f.totals.charges)}</b></div><div class="kpi"><span>Total tax</span><b>${gbp(f.totals.tax)}</b></div>
          <div class="kpi"><span>Tax-free cash</span><b>${gbp(f.totals.tax_free_cash)}</b></div><div class="kpi"><span>Life events</span><b>${gbp(f.totals.events)}</b></div>`
@@ -621,9 +636,9 @@ async function planView(cid, name) {
       + `<div class="kpi" style="grid-column:1/-1"><span>Returns (${esc(plan.assumptions.return_scenario)} scenario): gross → net after charges</span><div>${Object.entries(f.pot_rates)
           .filter(([id]) => f.rows[0]?.pots[id]?.opening > 0 || f.pot_types[id] !== "current_account")
           .map(([id, r]) => `${esc(f.pot_names[id])}: ${pct(r.gross)}% → <strong>${pct(r.net)}%</strong>`).join(" · ")}</div></div>`;
-    document.getElementById("years").innerHTML = `<tr><th>Age</th><th class="num">Start</th><th class="num">Income</th><th class="num">Spending</th><th class="num">Withdrawals</th><th class="num">Drawn from savings</th><th class="num">Charges</th><th class="num">Tax</th><th class="num">Tax-free cash</th><th class="num">End</th></tr>` +
+    document.getElementById("years").innerHTML = `<tr><th>Age</th><th class="num">Start</th><th class="num">Income</th><th class="num">Spending</th><th class="num">Withdrawals</th><th class="num">Drawn from savings</th><th class="num">Charges</th><th class="num">Tax</th><th class="num">Tax-free cash</th><th class="num">End</th>${plan.assets.length ? `<th class="num">Property / assets</th><th class="num">Net worth</th>` : ""}</tr>` +
       f.rows.map((r, i) => `<tr data-i="${i}" class="${i === selected ? "sel" : ""}"><td>${r.age}${r.events.length ? ` <span title="${esc(r.events.map((e) => e.name).join(", "))}">◆</span>` : ""}</td><td class="num">${gbp(r.savings_start)}</td><td class="num">${gbp(r.total_income)}</td>
-        <td class="num">${gbp(r.total_expenses)}</td><td class="num">${gbp(r.net_withdrawals)}</td><td class="num">${gbp(r.drawn_for_shortfall_net)}</td><td class="num">${gbp(r.total_charges)}</td><td class="num">${gbp(r.tax_paid)}</td><td class="num">${gbp(r.tax_free_cash)}</td><td class="num ${r.savings_end < 0 ? "neg" : ""}">${gbp(r.savings_end)}</td></tr>`).join("");
+        <td class="num">${gbp(r.total_expenses)}</td><td class="num">${gbp(r.net_withdrawals)}</td><td class="num">${gbp(r.drawn_for_shortfall_net)}</td><td class="num">${gbp(r.total_charges)}</td><td class="num">${gbp(r.tax_paid)}</td><td class="num">${gbp(r.tax_free_cash)}</td><td class="num ${r.savings_end < 0 ? "neg" : ""}">${gbp(r.savings_end)}</td>${plan.assets.length ? `<td class="num">${gbp(r.asset_value - r.liabilities)}</td><td class="num">${gbp(r.net_worth)}</td>` : ""}</tr>`).join("");
     document.querySelectorAll("#years tr[data-i]").forEach((tr) => tr.onclick = () => selectYear(+tr.dataset.i));
     drawChart();
     if (selected != null && f.rows[selected]) showDetail(selected);
@@ -633,7 +648,17 @@ async function planView(cid, name) {
     const f = forecast, labels = f.rows.map((r) => r.age);
     const ids = Object.keys(f.pot_names);
     let datasets, stacked = true, type = "line";
-    if (chartMode === "wealth" || chartMode === "pension") {
+    if (chartMode === "networth") {
+      const aids = Object.keys(f.asset_names || {});
+      datasets = [...ids.map((id, n) => ({ label: f.pot_names[id], data: f.rows.map((r) => Math.max(0, r.pots[id].closing)), fill: true,
+        backgroundColor: COLOURS[n % COLOURS.length] + "99", borderColor: COLOURS[n % COLOURS.length], pointRadius: 0, borderWidth: 1 })),
+        ...aids.map((id, n) => ({ label: f.asset_names[id], data: f.rows.map((r) => r.assets[id].closing), fill: true,
+          backgroundColor: ASSET_COLOURS[n % ASSET_COLOURS.length] + "cc", borderColor: ASSET_COLOURS[n % ASSET_COLOURS.length], pointRadius: 0, borderWidth: 1 }))];
+      if (f.rows.some((r) => r.liabilities > 0))
+        datasets.push({ label: "Mortgages", data: f.rows.map((r) => -r.liabilities), fill: true, backgroundColor: "#7f7f7f88", borderColor: "#7f7f7f", pointRadius: 0 });
+      if (f.rows.some((r) => r.overdraft > 0))
+        datasets.push({ label: "Shortfall", data: f.rows.map((r) => -r.overdraft), fill: true, backgroundColor: "#b3261e88", borderColor: "#b3261e", pointRadius: 0 });
+    } else if (chartMode === "wealth" || chartMode === "pension") {
       const show = chartMode === "pension" ? ids.filter((id) => f.pot_types[id] === "pension") : ids;
       datasets = show.map((id, n) => ({ label: f.pot_names[id], data: f.rows.map((r) => Math.max(0, r.pots[id].closing)), fill: true,
         backgroundColor: COLOURS[n % COLOURS.length] + "cc", borderColor: COLOURS[n % COLOURS.length], pointRadius: 0, borderWidth: 1 }));
@@ -686,8 +711,15 @@ async function planView(cid, name) {
       <div class="scroll"><table class="detail"><tr><th>Pot</th><th class="num">Opening</th><th class="num">Charges</th><th class="num">Paid in</th><th class="num">Withdrawn</th><th class="num">Tax</th><th class="num">Growth</th><th class="num">Closing</th></tr>
       ${Object.entries(r.pots).map(([id, p]) => `<tr><td>${esc(forecast.pot_names[id])}</td><td class="num">${gbp(p.opening)}</td>
         <td class="num" title="${esc(Object.entries(p.charges_by_type).map(([k, v]) => `${k}: ${gbp(v)}`).join("\n"))}">${gbp(p.charges)}</td>
-        <td class="num">${gbp(p.contributions + p.surplus_saved)}</td><td class="num">${gbp(p.withdrawals_gross + p.drawn_for_shortfall_gross + p.events_gross)}</td><td class="num">${gbp(p.tax)}</td><td class="num">${gbp(p.growth)}</td><td class="num">${gbp(p.closing)}</td></tr>`).join("")}
-      </table></div>${r.unfunded_shortfall > 0 ? `<p class="neg">Unfunded shortfall this year: ${gbp(r.unfunded_shortfall)}</p>` : ""}`;
+        <td class="num">${gbp(p.contributions + p.surplus_saved + (p.asset_sales || 0))}</td><td class="num">${gbp(p.withdrawals_gross + p.drawn_for_shortfall_gross + p.events_gross)}</td><td class="num">${gbp(p.tax)}</td><td class="num">${gbp(p.growth)}</td><td class="num">${gbp(p.closing)}</td></tr>`).join("")}
+      </table></div>
+      ${Object.keys(r.assets || {}).length ? `<div class="scroll"><table class="detail"><tr><th>Property / asset</th><th class="num">Opening</th><th class="num">Growth</th><th class="num">Bought</th><th class="num">Sold</th><th class="num">Sale proceeds</th><th class="num">Mortgage</th><th class="num">Closing</th></tr>
+        ${Object.entries(r.assets).map(([id, a]) => `<tr><td>${esc(forecast.asset_names[id])}</td><td class="num">${gbp(a.opening)}</td><td class="num">${gbp(a.growth)}</td>
+          <td class="num">${a.bought ? gbp(a.bought) : ""}</td><td class="num">${a.sold ? gbp(a.sold) : ""}</td>
+          <td class="num" title="${a.sold ? esc(`Costs ${gbp(a.sale_costs)}, mortgage ${gbp(a.mortgage_repaid)}, CGT ${gbp(a.cgt)}`) : ""}">${a.sold ? gbp(a.proceeds) : ""}</td>
+          <td class="num">${gbp(a.mortgage)}</td><td class="num">${gbp(a.closing)}</td></tr>`).join("")}
+        <tr><td><b>Net worth</b></td><td class="num">${gbp(r.net_worth_start)}</td><td colspan="5"></td><td class="num"><b>${gbp(r.net_worth)}</b></td></tr></table></div>` : ""}
+      ${r.unfunded_shortfall > 0 ? `<p class="neg">Unfunded shortfall this year: ${gbp(r.unfunded_shortfall)}</p>` : ""}`;
   }
 
   // Saving.
