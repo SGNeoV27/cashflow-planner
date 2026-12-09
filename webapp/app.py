@@ -248,7 +248,11 @@ def iht(cid: str, body: dict = Body(...)):
         d = build_iht(plans, settings)
     except (KeyError, ValueError, TypeError) as e:
         raise HTTPException(400, f"Could not value the estate: {e}")
-    return {"settings": to_dict(settings), "results": to_dict(d.results), "by_age": d.by_age,
+    results = to_dict(d.results)
+    for r, res in zip(results, d.results):
+        for line, l in zip(r["lines"], res.lines):
+            line["label"] = l.label
+    return {"settings": to_dict(settings), "results": results, "by_age": d.by_age,
             "descriptions": {p.name: p.description for p in plans}}
 
 

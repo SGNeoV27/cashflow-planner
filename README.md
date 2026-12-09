@@ -95,6 +95,15 @@ forecasts as IHT scenarios and downloads the IHT scenario report
 (`reporting.render_iht_pdf`). Each figure reproduces the firm's example IHT
 report to the penny.
 
+Each account and property can be left to someone ("Left to (IHT)" in the plan
+editor): the spouse, children or grandchildren, other people, charity or a
+discretionary trust, or else it follows the will's residue (set on the
+Inheritance tax page, with who dies first). On the second-death basis anything
+the first to die leaves to someone other than the spouse is taxed on the first
+death against their own bands, and only the unused share of their bands passes
+to the survivor. Only a home left to direct descendants gets the residence
+band, and leaving at least 10% to charity brings the rate down to 36%.
+
 ## Importing client data
 
 The Clients page imports a CashCalc fact-find PDF or the firm's standard Excel

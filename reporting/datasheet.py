@@ -16,7 +16,7 @@ from reportlab.platypus import BaseDocTemplate, Frame, PageTemplate, Paragraph, 
 
 from cashflow_engine import Plan
 from cashflow_engine.engine import age_on, gross_growth
-from cashflow_engine.models import ASSET_KINDS, owner_role
+from cashflow_engine.models import ASSET_KINDS, LEFT_TO, owner_role
 
 from .pdf import FIRM, MARGIN, _furniture, _NumberedCanvas, _register_fonts, _styles, _table
 from .summary import EVENT_LABELS, FREQ, INCOME_LABELS, METHODS, POT_TYPES, escalation, money, pct, when
@@ -82,7 +82,11 @@ def render_data_pdf(plan: Plan, prepared: date | None = None) -> bytes:
     rows += [["IHT basis", "Second death" if i.basis == "second_death" else "Single estate"],
              ["IHT bands", f"NRB {money(i.nil_rate_band)}, RNRB {money(i.residence_nil_rate_band)}, taper above "
                            f"{money(i.taper_threshold)}, rate {pct(i.rate, 0)}, frozen to April {i.frozen_until}"],
-             ["IHT valuation", "Now" if i.death_age is None else f"At the client's age {i.death_age}"]]
+             ["IHT valuation", "Now" if i.death_age is None else f"At the client's age {i.death_age}"],
+             ["Wills (IHT)", (f"First to die: {(plan.partner if i.first_death == 'partner' and plan.partner else plan.client).name}; "
+                              f"residue on first death to {LEFT_TO.get(i.residue_first, i.residue_first).lower()}; "
+                              if plan.partner and i.basis == "second_death" else "")
+                             + f"residue to {LEFT_TO.get(i.residue_second, i.residue_second).lower()}"]]
     section("Assumptions", ["Assumption", "Value"], [[k, P(v)] for k, v in rows], (0.25, 0.75))
 
     used = sorted({str(p.atr) for p in plan.pots if p.atr is not None})
@@ -104,7 +108,8 @@ def render_data_pdf(plan: Plan, prepared: date | None = None) -> bytes:
                                       f"on {p.platform}" if p.platform else ""] if x)
         rows.append([P(p.name), _who(plan, p.owner), P(POT_TYPES.get(p.type.value, p.type.value)), money(p.value),
                      P(basis_), pct(g), P(charges + (f" ({flags})" if flags else "")), P(tax),
-                     IHT_LABELS.get(p.iht, p.iht) + (f", relief {pct(p.iht_relief, 0)}" if p.iht_relief else "")])
+                     P(IHT_LABELS.get(p.iht, p.iht) + (f", relief {pct(p.iht_relief, 0)}" if p.iht_relief else "")
+                       + (f", left to {LEFT_TO[p.left_to].lower()}" if p.left_to in LEFT_TO and p.left_to else ""))])
     section("Pensions, savings and investments", ["Account", "Owner", "Type", "Value", "Return basis", "Gross",
                                                   "Charges", "Tax", "IHT"],
             rows, (0.15, 0.06, 0.1, 0.08, 0.11, 0.06, 0.24, 0.09, 0.11))
@@ -119,7 +124,8 @@ def render_data_pdf(plan: Plan, prepared: date | None = None) -> bytes:
             f"base cost {money(x.cost_basis)}" if x.cost_basis is not None else ""] if t)
         rows.append([P(x.name), _who(plan, x.owner), P(ASSET_KINDS.get(x.kind, x.kind)), money(x.value),
                      pct(x.share, 0), "With inflation" if x.growth_rate is None else pct(x.growth_rate),
-                     P(plans_ or "–"), P(IHT_LABELS.get(x.iht_treatment, x.iht_treatment))])
+                     P(plans_ or "–"), P(IHT_LABELS.get(x.iht_treatment, x.iht_treatment)
+                       + (f", left to {LEFT_TO[x.left_to].lower()}" if x.left_to in LEFT_TO and x.left_to else ""))])
     section("Property and other assets", ["Asset", "Owner", "Type", "Value (whole)", "Share", "Growth", "Mortgage, sale, CGT",
                                           "IHT"], rows, (0.17, 0.07, 0.12, 0.1, 0.06, 0.09, 0.25, 0.14))
 

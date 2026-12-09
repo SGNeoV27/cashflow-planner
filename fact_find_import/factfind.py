@@ -60,6 +60,7 @@ class FFHolding:
     atr: int | None = None
     managed: bool | None = None
     iht: str | None = None  # estate | exempt | outside
+    left_to: str | None = None  # key of cashflow_engine.models.LEFT_TO
     notes: str | None = None
 
 
@@ -78,6 +79,7 @@ class FFAsset:
     mortgage_end_age: int | None = None
     growth: float | None = None  # None = inflation
     iht: str | None = None  # rnrb | estate | exempt | outside
+    left_to: str | None = None  # key of cashflow_engine.models.LEFT_TO
     notes: str | None = None
 
 
