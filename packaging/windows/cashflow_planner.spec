@@ -1,6 +1,6 @@
 # PyInstaller build file for the Windows program.
 # Build from the repository root:  pyinstaller packaging/windows/cashflow_planner.spec
-# Output: dist/Cashflow Planner/Cashflow Planner.exe (with its support files beside it)
+# Output: dist/Footes Cashflow Forecast and IHT/Footes Cashflow Forecast and IHT.exe (with its support files beside it)
 
 from pathlib import Path
 
@@ -42,11 +42,11 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="Cashflow Planner",
+    name="Footes Cashflow Forecast and IHT",
     icon=str(HERE / "icon.ico"),
     version=str(HERE / "version_info.txt"),
     console=False,  # a window, not a black command prompt
     upx=False,
 )
 
-coll = COLLECT(exe, a.binaries, a.datas, name="Cashflow Planner", upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="Footes Cashflow Forecast and IHT", upx=False)

@@ -31,7 +31,7 @@ from reporting import build, build_iht, render_data_pdf, render_iht_pdf, render_
 STATIC = Path(__file__).parent / "static"
 DEFAULT_DB = Path(os.environ.get("CASHFLOW_DB", Path.home() / "CashflowPlanner" / "clients.db"))
 
-app = FastAPI(title="Cashflow Planner", docs_url=None, redoc_url=None)
+app = FastAPI(title="Footes Cashflow Forecast & IHT", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 _state: dict = {"store": None}
 

@@ -1,5 +1,5 @@
 "use strict";
-// Cashflow Planner front end. Plain JavaScript, no build step.
+// Footes Cashflow Forecast & IHT front end. Plain JavaScript, no build step.
 
 const $app = document.getElementById("app");
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
