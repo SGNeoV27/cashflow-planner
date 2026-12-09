@@ -54,11 +54,25 @@ def test_who_inherits():
 def test_suggestions_and_saving():
     p = couple()
     sug = suggested_iht_scenarios(p)
-    assert [x.name for x in sug][:4] == ["Gift to children now", "Investment bond in trust",
-                                         "Buy annuities with the pensions", "Annuities and a gift"]
+    assert [x.name for x in sug][:5] == ["Buy annuities with the pensions", "Annuity: Alan's pensions only",
+                                         "Annuity: Beth's pensions only", "Gift to children now",
+                                         "Investment bond in trust"]
     for sc in sug:  # none adds IHT; gifts, trusts and annuities reduce it
         assert tax(p, sc)[0] <= 640_000
         assert tax(p, sc)[0] < 640_000 or sc.id == "sug-move"
     p.iht_scenarios = sug
     back = loads(dumps(p))
-    assert back.iht_scenarios[2].actions[1].pot_id == "sb"
+    assert back.iht_scenarios[0].actions[0].owner == "both"
+
+
+def test_annuity_for_both_or_one_person():
+    # All pensions (both people): as in test_annuities_with_both_pensions.
+    both = IHTScenario("a", "Both", actions=[IHTAction("annuity", owner="both")])
+    assert tax(couple(), both) == [pytest.approx(460_000)]
+    # Alan's £300k SIPP only: £75k cash, £225k gone; £2.175m loses £87.5k of residence band.
+    alan = IHTScenario("a", "Alan", actions=[IHTAction("annuity", owner="client")])
+    assert tax(couple(), alan) == [pytest.approx(0.4 * (2_175_000 - 262_500 - 650_000))]
+    q = apply_iht_scenario(couple(), alan)
+    assert [x.pot_id for x in q.annuities] == ["sa"]
+    beth = apply_iht_scenario(couple(), IHTScenario("a", "Beth", actions=[IHTAction("annuity", owner="partner")]))
+    assert [(x.pot_id, x.age) for x in beth.annuities] == [("sb", 70)]  # at Beth's age now

@@ -414,6 +414,8 @@ class IHTAction:
       client's; None = now), as a ``gift_type`` "pet" or "clt".
     * annuity: the whole of pension ``pot_id`` at ``age`` (the owner's; None =
       now), with ``tax_free_share`` taken as cash and an income of ``rate``.
+      With no ``pot_id``, every pension of ``owner``: "both" (default),
+      "client" or "partner".
     * sell: property ``item_id`` at ``age`` (None = now), proceeds into ``pot_id``.
     * inherit: item ``item_id`` (an account or property) left to ``left_to``,
       and optionally its IHT treatment ``iht`` (e.g. "rnrb" for a new home).

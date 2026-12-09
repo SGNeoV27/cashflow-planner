@@ -125,7 +125,7 @@ def test_iht_screen_and_report(client, tmp_path, monkeypatch):
     assert client.post(f"/api/clients/{cid}/iht/save", json={**body, "settings": settings}).status_code == 200
     saved = client.get(f"/api/clients/{cid}/plans/Baseline").json()["plan"]
     assert saved["assumptions"]["iht"]["death_age"] == 80
-    assert [x["name"] for x in saved["iht_scenarios"]] == ["Gift the ISA", "Gift to children now"]
+    assert [x["name"] for x in saved["iht_scenarios"]] == ["Gift the ISA", sug[0]["name"]]
     assert saved["events"] == plan["events"]  # the Baseline itself is unchanged
     # Without scenarios in the request, the saved ones are used.
     assert len(client.post(f"/api/clients/{cid}/iht", json={}).json()["results"]) == 3

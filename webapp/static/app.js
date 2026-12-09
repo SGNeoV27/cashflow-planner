@@ -967,10 +967,15 @@ async function ihtView(cid) {
       cells = `${name} £ ${money} from <select data-a="${i}:pot_id">${potOpts(a.pot_id, (p) => p.type !== "pension")}</select>
         by <select data-a="${i}:owner">${selOpts(WHO, a.owner || "client")}</select> at client's age ${age}
         <select data-a="${i}:gift_type">${selOpts(a.kind === "trust" ? { pet: "Absolute (bare) trust: PET", clt: "Discretionary trust: CLT" } : { pet: "PET (to a person)", clt: "CLT (to a trust)" }, a.gift_type || "pet")}</select>`;
-    else if (a.kind === "annuity")
-      cells = `<select data-a="${i}:pot_id">${potOpts(a.pot_id, (p) => p.type === "pension")}</select> at the owner's age ${age}
+    else if (a.kind === "annuity") {
+      const first = (p) => esc((p?.name || "").split(" ")[0]);
+      const whoOpts = [["who:both", base.partner ? "Both clients' pensions" : "All pensions"], ["who:client", `${first(base.client)}'s pensions`],
+        ...(base.partner ? [["who:partner", `${first(base.partner)}'s pensions`]] : [])];
+      const cur = a.pot_id || `who:${a.owner === "client" || a.owner === "partner" ? a.owner : "both"}`;
+      cells = `<select data-awho="${i}">${whoOpts.map(([v, l]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${l}</option>`).join("")}
+        <optgroup label="One pension">${base.pots.filter((p) => p.type === "pension").map((p) => `<option value="${esc(p.id)}" ${p.id === cur ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</optgroup></select> at the owner's age ${age}
         tax-free cash <input type="number" data-ap="${i}:tax_free_share" value="${Math.round((a.tax_free_share ?? 0.25) * 100)}" style="width:60px">%
-        annuity rate <input type="number" step="0.1" data-ap="${i}:rate" value="${+((a.rate ?? 0.05) * 100).toFixed(2)}" style="width:70px">% a year`;
+        annuity rate <input type="number" step="0.1" data-ap="${i}:rate" value="${+((a.rate ?? 0.05) * 100).toFixed(2)}" style="width:70px">% a year`; }
     else if (a.kind === "sell")
       cells = `<select data-a="${i}:item_id">${assetOpts(a.item_id)}</select> at client's age ${age}, proceeds into <select data-a="${i}:pot_id">${potOpts(a.pot_id, (p) => p.type !== "pension")}</select>`;
     else
@@ -993,20 +998,25 @@ async function ihtView(cid) {
     document.getElementById("ixDone").onclick = () => { editing = null; renderList(); renderEditor(); };
     el.querySelectorAll("[data-a]").forEach((inp) => (inp.onchange = () => { const [i, k] = inp.dataset.a.split(":"); const a = x.actions[+i];
       a[k] = inp.type === "number" ? (inp.value === "" ? (k === "age" ? null : 0) : +inp.value) : inp.value; if (k === "iht" && !inp.value) a.iht = null; changed(); renderListSoon(); }));
+    el.querySelectorAll("[data-awho]").forEach((inp) => (inp.onchange = () => { const a = x.actions[+inp.dataset.awho];
+      if (inp.value.startsWith("who:")) { a.pot_id = null; a.owner = inp.value.slice(4); } else { a.pot_id = inp.value; a.owner = null; } changed(); }));
     el.querySelectorAll("[data-ap]").forEach((inp) => (inp.onchange = () => { const [i, k] = inp.dataset.ap.split(":"); x.actions[+i][k] = (+inp.value || 0) / 100; changed(); }));
     el.querySelectorAll("[data-adel]").forEach((b) => (b.onclick = () => { x.actions.splice(+b.dataset.adel, 1); renderEditor(); renderList(); changed(); }));
     el.querySelectorAll("[data-aadd]").forEach((b) => (b.onclick = () => {
       const k = b.dataset.aadd, cashPot = base.pots.find((p) => p.type === "cash" || p.type === "current_account") || base.pots[0] || {};
       const pension = base.pots.find((p) => p.type === "pension") || {};
-      const a = { kind: k, name: k === "trust" ? "Investment bond in trust" : k === "gift" ? "Gift to children" : "", amount: 0, pot_id: k === "annuity" ? pension.id : cashPot.id,
+      const a = { kind: k, name: k === "trust" ? "Investment bond in trust" : k === "gift" ? "Gift to children" : "", amount: 0, pot_id: k === "annuity" ? null : cashPot.id,
         item_id: k === "sell" ? (base.assets[0] || {}).id : k === "inherit" ? (base.assets[0] || base.pots[0] || {}).id : null,
-        owner: "client", age: null, gift_type: "pet", tax_free_share: 0.25, rate: 0.05, left_to: k === "inherit" ? "children" : "", iht: null };
+        owner: k === "annuity" ? "both" : "client", age: null, gift_type: "pet", tax_free_share: 0.25, rate: 0.05, left_to: k === "inherit" ? "children" : "", iht: null };
       x.actions.push(a); renderEditor(); renderList(); changed(); }));
     if (first) el.scrollIntoView({ block: "start", behavior: "smooth" });
   }
   let listTimer = null;
   function renderListSoon() { clearTimeout(listTimer); listTimer = setTimeout(() => {
     const keep = document.activeElement?.id; renderList(); if (keep) document.getElementById(keep)?.focus(); }, 400); }
+  // A client with no IHT scenarios yet starts with the annuity one (not saved until you save).
+  if (!scenarios.length && suggestions.length && suggestions[0].id === "sug-annuity") {
+    const x = JSON.parse(JSON.stringify(suggestions[0])); x.id = newId(); scenarios.push(x); chosen.add(x.id); dirty = true; }
   renderList();
   document.getElementById("ihtNew").onclick = () => { const x = { id: newId(), name: "New scenario", description: "", actions: [] };
     scenarios.push(x); chosen.add(x.id); editing = x.id; renderList(); renderEditor(); changed(); };
