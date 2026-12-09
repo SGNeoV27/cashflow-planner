@@ -33,6 +33,9 @@ ASSET_TYPES = ["Main residence", "Second home", "Buy to let", "Commercial proper
                "Chattels", "Other"]
 ACCOUNT_IHT = ["Residual estate", "Exempt", "Outside estate"]
 ASSET_IHT = ["Home to direct descendants (RNRB)", "Residual estate", "Exempt", "Outside estate"]
+LEFT_TO_CHOICES = ["As the will", "Spouse / civil partner", "Children / grandchildren", "Other people", "Charity",
+                   "Discretionary trust"]
+LEFT_TO_KEYS = dict(zip(LEFT_TO_CHOICES, ["", "partner", "children", "family", "charity", "trust"]))
 GIFT_TYPES = ["PET", "CLT"]
 
 # sheet -> (title, help, [(heading, width, choices or None, help)])
@@ -53,13 +56,14 @@ SHEETS: dict[str, tuple[str, str, list[tuple[str, int, list[str] | None, str]]]]
         ("Type", 10, ACCOUNT_TYPES, ""), ("Value £", 13, None, ""), ("Valuation date", 13, None, ""),
         ("Current charges %", 11, None, "Ongoing charges a year"), ("ATR (1-10)", 9, None, "blank = client's ATR"),
         ("Policy number", 16, None, ""), ("Managed by us", 10, YES_NO, ""), ("IHT", 16, ACCOUNT_IHT, ""),
-        ("Notes", 40, None, "")]),
+        ("Notes", 40, None, ""), ("Left to (IHT)", 22, LEFT_TO_CHOICES, "blank = as the will")]),
     "Property": ("Property & assets", "Homes, rental property, business interests and other assets.", [
         ("Owner", 10, OWNERS, ""), ("Description", 34, None, ""), ("Type", 18, ASSET_TYPES, ""),
         ("Value £ (whole)", 14, None, "The whole property's value"), ("Share owned %", 10, None, "blank = 100"),
         ("Mortgage outstanding £", 14, None, "Clients' share"), ("Mortgage repaid by age", 12, None, "blank = interest-only"),
         ("Growth %", 9, None, "blank = with inflation"), ("Purchase price £", 13, None, "For CGT"),
-        ("IHT", 26, ASSET_IHT, ""), ("Notes", 40, None, "")]),
+        ("IHT", 26, ASSET_IHT, ""), ("Notes", 40, None, ""),
+        ("Left to (IHT)", 22, LEFT_TO_CHOICES, "blank = as the will")]),
     "Gifts": ("Gifts in the last 7 years", "Gifts already made, for the inheritance tax 7-year rule.", [
         ("Given by", 10, OWNERS, ""), ("Description", 34, None, ""), ("Amount £", 12, None, ""),
         ("Date", 12, None, ""), ("Type", 8, GIFT_TYPES, "PET = to a person or bare trust; CLT = discretionary trust")]),
@@ -290,7 +294,7 @@ def read_template(source) -> FactFind:
                                   category=_s(r[2]), priority=pr.lower() if pr else None,
                                   start_age=_int(r[6], name, ff), end_age=_int(r[7], name, ff),
                                   increase=_pct(r[8], name, ff), asset=_s(r[9])))
-    for r in _rows(wb["Accounts"], 12):
+    for r in _rows(wb["Accounts"], 13):
         name = _s(r[1]) or _s(r[2]) or "Account"
         value = _num(r[4], f"Accounts: {name}", ff)
         if value is None:
@@ -304,8 +308,9 @@ def read_template(source) -> FactFind:
                                      reference=_s(r[8]), valuation_date=_date(r[5], f"Accounts: {name}", ff),
                                      charge=_pct(r[6], name, ff), atr=atr if atr and 1 <= atr <= 10 else None,
                                      managed=(_choice(r[9], YES_NO) == "Yes") if r[9] else None,
-                                     iht=ACCOUNT_IHT_KEYS.get(_choice(r[10], ACCOUNT_IHT) or ""), notes=_s(r[11])))
-    for r in _rows(wb["Property"], 11):
+                                     iht=ACCOUNT_IHT_KEYS.get(_choice(r[10], ACCOUNT_IHT) or ""), notes=_s(r[11]),
+                                     left_to=LEFT_TO_KEYS.get(_choice(r[12], LEFT_TO_CHOICES) or "") or None))
+    for r in _rows(wb["Property"], 12):
         name = _s(r[1]) or "Asset"
         value = _num(r[3], f"Property: {name}", ff)
         if value is None:
@@ -316,7 +321,8 @@ def read_template(source) -> FactFind:
             name, value, original_value=_num(r[8], name, ff), owner=_owner(r[0], ff),
             kind=ASSET_KEYS.get(_choice(r[2], ASSET_TYPES) or ""), share=None if share is None else share / 100,
             mortgage=_num(r[5], name, ff), mortgage_end_age=_int(r[6], name, ff), growth=_pct(r[7], name, ff),
-            iht=ASSET_IHT_KEYS.get(_choice(r[9], ASSET_IHT) or ""), notes=_s(r[10])))
+            iht=ASSET_IHT_KEYS.get(_choice(r[9], ASSET_IHT) or ""), notes=_s(r[10]),
+            left_to=LEFT_TO_KEYS.get(_choice(r[11], LEFT_TO_CHOICES) or "") or None))
     if "Gifts" in wb.sheetnames:
         for r in _rows(wb["Gifts"], 5):
             name = _s(r[1]) or "Gift"

@@ -25,7 +25,7 @@ from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Frame, Image, Ke
 from cashflow_engine import Plan, project
 from cashflow_engine.engine import age_on
 from cashflow_engine.iht import GIFT_TYPES, PLANNING, IHTResult, iht_by_age, iht_valuation
-from cashflow_engine.models import IHTSettings
+from cashflow_engine.models import LEFT_TO, IHTSettings
 
 from .pdf import (BURGUNDY, FIRM, GOLD, GREY, LOGO, MARGIN, RULE, SERIES, _furniture, _NumberedCanvas,
                   _register_fonts, _styles, _table)
@@ -155,11 +155,26 @@ def _settings(d: IHTReportData, st, width):
                         ["Has a previously deceased spouse?", "Yes" if prev else "No"]],
                        [width * 0.55, width * 0.45], st, right_from=1)]
     nrb, rnrb = s.nil_rate_band, s.residence_nil_rate_band
+    will = lambda k: LEFT_TO.get(k, k).lower()
     if r0.basis == "second_death":
-        out.append(Paragraph(f"Everything is assumed to pass to the surviving spouse on first death (spouse exemption), "
-                             f"so both nil rate bands (2 x £{nrb:,.0f}) and both residence nil rate bands "
-                             f"(2 x £{rnrb:,.0f}) are available on second death, subject to the taper for estates over "
-                             f"£{s.taper_threshold:,.0f}.", st["small"]))
+        first = r0.first_death.name if r0.first_death else p.client.name
+        out.append(Spacer(1, 8))
+        out.append(_table([["Wills", ""], ["First to die (assumed)", first],
+                           ["Residue on the first death to", LEFT_TO.get(s.residue_first, s.residue_first)],
+                           ["Residue on the second death to", LEFT_TO.get(s.residue_second, s.residue_second)]],
+                          [width * 0.55, width * 0.45], st, right_from=1))
+        if any(r.first_lines for r in d.results):
+            out.append(Paragraph("Where an asset is left to someone other than the surviving spouse, it is taxed on the "
+                                 "first death against that person's own nil rate band (and residence nil rate band, "
+                                 "for a home left to children). Only the unused share of their bands passes to the "
+                                 "survivor.", st["small"]))
+        else:
+            out.append(Paragraph(f"Everything is assumed to pass to the surviving spouse on first death (spouse "
+                                 f"exemption), so both nil rate bands (2 x £{nrb:,.0f}) and both residence nil rate "
+                                 f"bands (2 x £{rnrb:,.0f}) are available on second death, subject to the taper for "
+                                 f"estates over £{s.taper_threshold:,.0f}.", st["small"]))
+    else:
+        out.append(Paragraph(f"The residue of the estate is assumed to be left to {will(s.residue_second)}.", st["small"]))
     return out
 
 
@@ -169,7 +184,7 @@ def _assets(d: IHTReportData, st, width):
     for l in r.lines:
         if l.kind == "debt":
             continue
-        planning = "Outside the estate before 6 April 2027" if l.planning == "pension_excluded" else PLANNING[l.planning]
+        planning = ("On first death: " if l.death == "first" else "") + l.label
         rows.append([Paragraph(l.name, st["cell"]), Paragraph(l.category, st["cell"]), Paragraph(l.owner, st["cell"]),
                      Paragraph(planning, st["cell"]), gbp(l.value)])
     debts = sum(l.debt for l in r.lines)
@@ -263,7 +278,11 @@ def _scenario_page(d: IHTReportData, i: int, st, width):
         if always or any(abs(v) > 0.004 for v in vals):
             rows.append([label, *[gbp(v) for v in vals]])
 
-    add("Gross Assets in the Estate", lambda o: o.gross_estate)
+    fd = r.first_death if r.first_death and (r.first_death.to_others + r.first_death.to_charity) > 0.005 else None
+    if fd:
+        add(f"Left on the First Death ({fd.name}) to Others", lambda o: fd.to_others + fd.to_charity)
+        add("IHT on the First Death", lambda o: fd.tax)
+    add("Gross Assets in the Estate" + (" on Second Death" if fd else ""), lambda o: o.gross_estate)
     add("Debts (e.g. mortgages)", lambda o: o.debts, always=False)
     if any_gifts:
         add("Lifetime Gifts to Children (PETs)", lambda o: o.gifts)
@@ -275,7 +294,8 @@ def _scenario_page(d: IHTReportData, i: int, st, width):
     if any_gifts or any(o.failed_gifts for o in r.outcomes):
         add("NRB Used by Failed Gifts (PET 7-year rule)", lambda o: o.nrb_used_by_gifts)
     add("Remaining Estate Liable to IHT", lambda o: o.taxable_estate)
-    add("IHT on the Estate", lambda o: o.tax_on_estate)
+    add("IHT on the Estate" + (" (36% charity rate)" if any(o.estate_rate < 0.4 for o in r.outcomes) else ""),
+        lambda o: o.tax_on_estate)
     if any_gifts or any(o.failed_gifts for o in r.outcomes):
         taper = any(o.taper_applied for o in r.outcomes)
         add("IHT on Failed Gifts" + ("" if taper else " (before taper relief)"), lambda o: o.tax_on_gifts)
@@ -296,7 +316,16 @@ def _scenario_page(d: IHTReportData, i: int, st, width):
     if a.rnrb_lost > 0.5:
         notes.append(f"The estate is over £{d.settings.taper_threshold:,.0f}, so {gbp(a.rnrb_lost)} of the residence "
                      "nil rate band is lost to the taper.")
-    if not any(l.planning == "rnrb" for l in r.lines):
+    if fd:
+        notes.append(f"{fd.name} is assumed to die first and leave {gbp(fd.to_others + fd.to_charity)} to people other "
+                     f"than their spouse. This uses {gbp(fd.nrb_used)} of their nil rate band"
+                     + (f" and {gbp(fd.rnrb_used)} of their residence nil rate band" if fd.rnrb_used else "")
+                     + (f", with IHT of {gbp(fd.tax)}" if fd.tax else "")
+                     + f". The survivor's estate gets {fd.nrb_passed:.0%} of a second nil rate band and "
+                       f"{fd.rnrb_passed:.0%} of a second residence nil rate band.")
+    if any(o.estate_rate < 0.4 for o in r.outcomes):
+        notes.append("At least 10% of the estate is left to charity, so the rest is taxed at 36%.")
+    if not any(l.residence and not l.exempt for l in r.lines):
         notes.append("No home is left to direct descendants, so the residence nil rate band is not used.")
     if a.annuitised:
         notes.append(f"{gbp(a.annuitised)} of pension was used to buy annuities, which have no value on death. The "
@@ -327,16 +356,19 @@ def _scenario_page(d: IHTReportData, i: int, st, width):
     hs = st["cell"].clone("hs2", textColor=colors.white, fontName="OpenSans-SemiBold")
     rows = [[Paragraph(h, hs) for h in head]]
     for l in r.lines:
-        planning = "Outside the estate (before 6 April 2027)" if l.planning == "pension_excluded" else PLANNING[l.planning]
+        planning = ("On first death: " if l.death == "first" else "") + l.label
         value = l.value - l.debt if l.kind != "debt" else -l.debt
         rows.append([Paragraph(f"{l.name} - {l.owner}" if l.owner and l.kind != "debt" else l.name, st["cell"]),
                      Paragraph(planning, st["cell"]), gbp(value), *[gbp(x) for x in l.liable]])
-    rows.append(["Total", "", gbp(sum(l.value - l.debt for l in r.lines)), *[gbp(o.taxable_estate) for o in r.outcomes]])
+    first_taxable = r.first_death.taxable if r.first_death else 0.0
+    rows.append(["Total", "", gbp(sum(l.value - l.debt for l in r.lines)),
+                 *[gbp(o.taxable_estate + first_taxable) for o in r.outcomes]])
     widths = [0.34, 0.26, 0.14] + ([0.13, 0.13] if two else [0.26])
     out.append(_table(rows, [w_ * width for w_ in widths], st, right_from=2, total_row=True))
     out.append(Paragraph("Allowances are set against the assets in the order listed, with the residence nil rate band "
                          "set against the main residence, for illustration. Values are after any mortgage. "
-                         f"\"Liable to IHT\" is the value taxed at {d.settings.rate:.0%}.", st["small"]))
+                         f"\"Liable to IHT\" is the value taxed at "
+                         f"{min(o.estate_rate for o in r.outcomes):.0%}.", st["small"]))
     if r.gifts:
         g_rows = [["Gift", "Type", "Given by", "Date", "Amount"]]
         for g in r.gifts:
@@ -377,9 +409,16 @@ def _notes(d: IHTReportData, st, width):
     s, r0 = d.settings, d.results[0]
     names = first_names(d.base)
     notes = [
-        ("Basis", "Second death. Everything passes to the surviving spouse on first death (spouse exemption), so both "
-                  "nil rate bands and both residence nil rate bands transfer." if r0.basis == "second_death" else
+        ("Basis", "Second death. What the first to die leaves to the surviving spouse is exempt (spouse exemption), "
+                  "and the share of their nil rate band and residence nil rate band they don't use transfers to the "
+                  "survivor. Anything they leave to others is taxed on the first death. Both deaths are valued at "
+                  "the same point." if r0.basis == "second_death" else
                   "The client's own estate, including half of anything owned jointly."),
+        ("Who inherits", "Each asset follows the will's residue unless it is left to someone else. Gifts to a spouse "
+                         "or civil partner and to charity are exempt. The residence nil rate band is only available on "
+                         "a home left to direct descendants (children, grandchildren, step-children and their "
+                         "spouses); a home left to other people or a discretionary trust doesn't qualify. Leaving at "
+                         "least 10% of the estate's baseline amount to charity reduces the rate to 36%."),
         ("Pensions from April 2027", "From 6 April 2027 unused pension funds and death benefits form part of the "
                                      "estate for IHT. Where death is after 75, beneficiaries also pay income tax at "
                                      "their marginal rate on what they draw from inherited pensions. This is not shown."),
@@ -407,9 +446,9 @@ def _notes(d: IHTReportData, st, width):
                             f"£{s.residence_nil_rate_band:,.0f} per person, both frozen to 5 April {s.frozen_until}. "
                             f"The residence nil rate band is reduced by £1 for every £2 the estate exceeds "
                             f"£{s.taper_threshold:,.0f}. IHT at {s.rate:.0%}."),
-        ("Not included", "Funeral costs, the downsizing addition, quick succession relief, the reduced 36% rate for "
-                         "leaving 10% to charity, the 14-year rule for trusts, and the limit on 100% business and "
-                         "agricultural relief."),
+        ("Not included", "Funeral costs, the downsizing addition, quick succession relief, the 14-year rule for "
+                         "trusts, and the limit on 100% business and agricultural relief. Lifetime gifts are set "
+                         "against the survivor's estate."),
     ]
     rows = [[Paragraph(f"<b>{k}</b>", st["cell"]), Paragraph(v, st["cell"])] for k, v in notes]
     t = _table([["Notes and assumptions", ""], *rows], [width * 0.24, width * 0.76], st, right_from=None)

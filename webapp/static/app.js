@@ -16,6 +16,7 @@ const ASSET_KINDS = { main_residence: "Main residence", second_home: "Second / h
   land: "Land", business: "Business interest", chattels: "Chattels / possessions", other: "Other asset" };
 const POT_IHT = { estate: "Residual estate", exempt: "Exempt (spouse/charity)", outside: "Outside estate (trust)" };
 const ASSET_IHT = { "": "Auto (home → RNRB)", rnrb: "Home to direct descendants (RNRB)", estate: "Residual estate", exempt: "Exempt (spouse/charity)", outside: "Outside estate (trust)" };
+const LEFT_TO = { "": "As the will says", partner: "Spouse / civil partner", children: "Children / grandchildren", family: "Other people", charity: "Charity", trust: "Discretionary trust" };
 const GIFT_TYPE_OPTS = { "": "Auto (gift/trust → PET)", pet: "PET", clt: "CLT (discretionary trust)", exempt: "Exempt", none: "Not a gift" };
 const EVENT_KINDS = ["property_purchase", "home_improvements", "vehicle", "gift", "trust", "care", "healthcare", "other"];
 const CHARGE_KINDS = { fmc: "Fund management (FMC/OCF)", platform: "Platform", dfm: "DFM", transaction: "Transaction costs", adviser: "Adviser (managed only)", other: "Other ongoing", fixed: "Fixed annual fee" };
@@ -288,17 +289,17 @@ const SPECS = {
     ["growth_rate", "Gross growth %", "growth"], ["platform", "Platform", "platform"], ["wrapper", "Wrapper", "wrapper"], ["managed", "Managed by us", "bool"], ["transfer", "Transfer in", "bool"], ["initial_fee", "Initial fee %", "pct"],
     ["_charges", "Charges", "charges"], ["_net", "Net growth %", "net"],
     ["tax_mode", "Tax", { flat: "Flat rate", uk: "UK income tax", cgt: "Capital Gains Tax" }], ["withdrawal_method", "Pension withdrawals", METHODS], ["tax_rate", "Flat tax %", "pct"],
-    ["cost_basis", "Base cost £ (CGT)", "num?"], ["iht", "IHT", POT_IHT], ["iht_relief", "BR/AR relief %", "pct"]],
-    blank: () => ({ id: "pot" + Date.now().toString(36), iht: "estate", iht_relief: 0, name: "New pot", type: "isa", value: 0, growth_rate: growthFor(SETTINGS, { type: "isa" }), growth_custom: false,
+    ["cost_basis", "Base cost £ (CGT)", "num?"], ["iht", "IHT", POT_IHT], ["left_to", "Left to (IHT)", LEFT_TO], ["iht_relief", "BR/AR relief %", "pct"]],
+    blank: () => ({ id: "pot" + Date.now().toString(36), iht: "estate", left_to: "", iht_relief: 0, name: "New pot", type: "isa", value: 0, growth_rate: growthFor(SETTINGS, { type: "isa" }), growth_custom: false,
       atr: SETTINGS.default_atr, charge_rate: 0, charges: JSON.parse(JSON.stringify(SETTINGS.charges.isa || [])), tax_rate: 0, tax_mode: "flat", withdrawal_method: "ufpls", crystallised: 0, owner: null,
       managed: false, transfer: false, initial_fee: SETTINGS.initial_fee, cost_basis: null, platform: SETTINGS.default_platform, wrapper: null }) },
   assets: { title: "Property and other assets", cols: [["name", "Name", "text"], ["kind", "Type", ASSET_KINDS], ["value", "Value £ (whole)", "num"], ["share", "Share owned %", "pct"],
     ["growth_rate", "Growth %", "pct?"], ["mortgage", "Mortgage £", "num"], ["mortgage_end_age", "Mortgage repaid by age", "int?"],
     ["buy_age", "Buy at age", "int?"], ["buy_pot_id", "Paid from", "pot?"], ["sell_age", "Sell at age", "int?"], ["sale_costs", "Selling costs %", "pct"],
     ["sale_pot_id", "Proceeds into", "potcash"], ["cost_basis", "Base cost £ (CGT)", "num?"],
-    ["iht", "IHT", ASSET_IHT], ["iht_relief", "BR/AR relief %", "pct"]],
+    ["iht", "IHT", ASSET_IHT], ["left_to", "Left to (IHT)", LEFT_TO], ["iht_relief", "BR/AR relief %", "pct"]],
     blank: () => ({ id: "asset" + Date.now().toString(36), name: "Main residence", kind: "main_residence", value: 0, share: 1, owner: null, growth_rate: null,
-      mortgage: 0, mortgage_end_age: null, buy_age: null, buy_pot_id: null, sell_age: null, sale_costs: 0, sale_pot_id: null, cost_basis: null, iht: null, iht_relief: 0 }) },
+      mortgage: 0, mortgage_end_age: null, buy_age: null, buy_pot_id: null, sell_age: null, sale_costs: 0, sale_pot_id: null, cost_basis: null, iht: null, left_to: "", iht_relief: 0 }) },
   incomes: { title: "Income", cols: [...ITEM_COLS.slice(0, 6), ["kind", "Type", INCOME_KINDS], ["taxable", "Taxable (gross)", "bool"], ["asset_id", "Tied to asset", "asset?"], ...DATE_COLS],
     blank: (p) => ({ name: "Income", amount: 0, frequency: "annual", start_age: startAge(p), end_age: null, inflation: null, category: null, kind: "other", taxable: false }) },
   expenses: { title: "Expenditure", cols: [...ITEM_COLS, ["asset_id", "Tied to asset", "asset?"]], blank: (p) => ({ name: "Expense", amount: 0, frequency: "monthly", start_age: startAge(p), end_age: null, inflation: null, category: null }) },
@@ -856,6 +857,9 @@ async function ihtView(cid) {
   for (const n of names) descriptions[n] = n === "Baseline" ? base.description || "" : (await api(`/api/clients/${cid}/plans/${encodeURIComponent(n)}`)).plan.description || "";
   const chosen = new Set(names);
   let res = null, timer = null, open = null;
+  const LEFT_TO_WILL = Object.fromEntries(Object.entries(LEFT_TO).filter(([k]) => k));
+  const LEFT_TO_FINAL = Object.fromEntries(Object.entries(LEFT_TO_WILL).filter(([k]) => k !== "partner"));
+  const opts = (o) => Object.entries(o).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
   const couple = !!base.partner;
   const num = (k, step = "any", w = 110) => `<input type="number" step="${step}" data-s="${k}" value="${settings[k] ?? ""}" style="width:${w}px">`;
   const pctIn = (k) => `<input type="number" step="1" data-sp="${k}" value="${Math.round((settings[k] || 0) * 100)}" style="width:70px">`;
@@ -871,6 +875,10 @@ async function ihtView(cid) {
           <label><input type="checkbox" data-sb="pensions_now" ${settings.pensions_now ? "checked" : ""}> Count pensions in a valuation now</label></div>
         <div class="row"><label>Transferred NRB % (previous late spouse) ${pctIn("transferred_nrb")}</label><label>Transferred RNRB % ${pctIn("transferred_rnrb")}</label>
           <label><input type="checkbox" data-sb="use_annual_exemptions" ${settings.use_annual_exemptions ? "checked" : ""}> Apply £3,000 annual exemptions to failed gifts</label></div>
+        ${couple ? `<div class="row"><label>First to die<select data-s="first_death"><option value="client">${esc(base.client.name)}</option><option value="partner">${esc(base.partner.name)}</option></select></label>
+          <label>Will: residue on the first death to<select data-s="residue_first">${opts(LEFT_TO_WILL)}</select></label>
+          <label>Residue on the second death to<select data-s="residue_second">${opts(LEFT_TO_FINAL)}</select></label></div>` : `<div class="row"><label>Will: residue to<select data-s="residue_second">${opts(LEFT_TO_FINAL)}</select></label></div>`}
+        <p class="muted" style="font-size:12px">Who each account or property is left to (if not the will's residue) is set in each forecast's plan editor, in the "Left to (IHT)" column. On the second-death basis, anything the first to die leaves to someone other than the partner is taxed on the first death against their own bands, and only the unused share of their bands passes to the survivor. A home only gets the residence band if it goes to children or grandchildren. At least 10% of the estate to charity cuts the rate to 36%.</p>
         <p class="muted" style="font-size:12px">Each asset's IHT treatment (residual estate, home to direct descendants, exempt, outside the estate, business relief), gifts (life events of type gift or trust), annuity purchases and gifts made before the plan are set in each forecast's plan editor.</p>
       </div>
       <div class="panel"><h2>Forecasts to compare</h2><table>${names.map((n) => `<tr><td><input type="checkbox" data-p="${esc(n)}" checked></td>
@@ -885,6 +893,8 @@ async function ihtView(cid) {
     <div class="panel"><h2>Summary</h2><div id="ihtSum" class="scroll"></div></div>
     <div class="panel" id="ihtDetail"></div>`;
   document.querySelector("[data-s=basis]").value = couple ? settings.basis || "second_death" : "single";
+  for (const [k, d] of [["first_death", "client"], ["residue_first", "partner"], ["residue_second", "children"]]) {
+    const el = document.querySelector(`[data-s=${k}]`); if (el) el.value = settings[k] || d; }
   const when = document.getElementById("when"), ageL = document.getElementById("ageL");
   when.value = settings.death_age == null ? "now" : "age"; ageL.style.display = when.value === "now" ? "none" : "";
   const msg = (t) => (document.getElementById("ihtMsg").textContent = t);
@@ -930,6 +940,17 @@ async function ihtView(cid) {
         plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => gbp2(c.raw) } } } } });
     detail();
   }
+  function firstDeath(r) {
+    const f = r.first_death;
+    if (!f || f.to_others + f.to_charity < 0.005) return f ? `<p class="muted" style="font-size:12px">${esc(f.name)} is assumed to die first and leave everything to their partner, so all of both bands pass to the survivor.</p>` : "";
+    const tr = (l, v) => `<tr><td>${l}</td><td class="num">${v}</td></tr>`;
+    return `<h2 style="margin-top:12px">On the first death (${esc(f.name)})</h2><table>
+      ${tr("Their estate", gbp2(f.estate))}${tr("Left to the partner (exempt)", gbp2(f.to_partner))}${f.to_charity ? tr("Left to charity (exempt)", gbp2(f.to_charity)) : ""}
+      ${tr("Left to others", gbp2(f.to_others))}${tr("Residence NRB used", gbp2(f.rnrb_used))}${tr("NRB used", gbp2(f.nrb_used))}
+      ${tr("Liable to IHT", gbp2(f.taxable))}${tr(`<b>IHT on the first death</b>${f.rate < 0.4 ? " (36% rate)" : ""}`, `<b>${gbp2(f.tax)}</b>`)}
+      ${tr("NRB passing to the survivor", Math.round(f.nrb_passed * 100) + "%")}${tr("Residence NRB passing to the survivor", Math.round(f.rnrb_passed * 100) + "%")}</table>
+      <p class="muted" style="font-size:12px">"IHT to pay" above includes the IHT on the first death.</p>`;
+  }
   function detail() {
     const el = document.getElementById("ihtDetail"), r = res?.results[open ?? 0];
     if (!r) { el.innerHTML = ""; return; }
@@ -942,9 +963,10 @@ async function ihtView(cid) {
         ${row("NRB used by failed gifts", "nrb_used_by_gifts", false)}${row("Remaining estate liable to IHT", "taxable_estate")}${row("IHT on the estate", "tax_on_estate")}
         ${row("IHT on failed gifts", "tax_on_gifts", false)}${row("Taper relief on gifts", "taper_relief", false)}
         <tr><td><b>IHT to pay</b></td>${os.map((o) => `<td class="num"><b>${gbp2(o.total_tax)}</b></td>`).join("")}</tr>
-        ${row("Passing to family", "passing_to_family")}</table></div>
+        ${row("Passing to family", "passing_to_family")}</table>
+        ${firstDeath(r)}</div>
       <div><table><tr><th>Asset</th><th>IHT planning</th><th class="num">Value</th>${os.map((o) => `<th class="num">Liable${os.length > 1 ? " (" + esc(o.label.replace("Death ", "")) + ")" : ""}</th>`).join("")}</tr>
-        ${r.lines.map((l) => `<tr><td>${esc(l.name)}<br><span class="muted">${esc(l.category)} · ${esc(l.owner)}</span></td><td>${esc(IHT_PLANNING[l.planning] || l.planning)}</td>
+        ${r.lines.map((l) => `<tr><td>${esc(l.name)}<br><span class="muted">${esc(l.category)} · ${esc(l.owner)}</span></td><td>${l.death === "first" ? "<b>First death:</b> " : ""}${esc(l.label || IHT_PLANNING[l.planning] || l.planning)}</td>
           <td class="num">${gbp2(l.value - l.debt)}</td>${l.liable.map((x) => `<td class="num">${gbp2(x)}</td>`).join("")}</tr>`).join("")}</table>
         ${r.gifts.length ? `<h2 style="margin-top:12px">Gifts</h2><table>${r.gifts.map((g) => `<tr><td>${esc(g.name)}</td><td>${esc(g.gift_type.toUpperCase())}</td><td>${esc(g.when)}</td><td class="num">${gbp2(g.amount)}</td></tr>`).join("")}</table>` : ""}</div></div>`;
   }

@@ -125,7 +125,8 @@ def to_plan(ff: FactFind, start_date: date, date_of_birth: date | None = None,
             tax_mode=d.pension_tax_mode if pension else (d.gia_tax_mode if kind == "gia" else "flat"),
             withdrawal_method=d.pension_withdrawal_method,
             platform=d.default_platform if invested and charge is None else None,
-            managed=bool(getattr(h, "managed", None)), iht=getattr(h, "iht", None) or "estate"))
+            managed=bool(getattr(h, "managed", None)), iht=getattr(h, "iht", None) or "estate",
+            left_to=getattr(h, "left_to", None) or ""))
 
     def until(item):
         """'Until December 2026' ends the item at the end of that month."""
@@ -192,6 +193,7 @@ def to_plan(ff: FactFind, start_date: date, date_of_birth: date | None = None,
                             mortgage=getattr(x, "mortgage", None) or 0.0,
                             mortgage_end_age=getattr(x, "mortgage_end_age", None),
                             growth_rate=getattr(x, "growth", None), iht=getattr(x, "iht", None),
+                            left_to=getattr(x, "left_to", None) or "",
                             cost_basis=x.original_value if kind not in ("main_residence", "chattels") else None))
     # Income and spending tied to a property (e.g. rent) stop when it's sold.
     for item in [*incomes, *expenses]:

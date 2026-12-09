@@ -165,6 +165,8 @@ class Pot:
     # Pensions count in the estate only on deaths from 6 April 2027.
     iht: str = "estate"
     iht_relief: float = 0.0  # business / agricultural relief, as a share (1.0 = 100%)
+    # Who it is left to on death (a key of LEFT_TO): "" follows the will's residue.
+    left_to: str = ""
 
     def active_charges(self) -> list[Charge]:
         """Ongoing charges that apply: the firm's own only on managed products."""
@@ -303,6 +305,8 @@ class Asset:
     # for the main residence, otherwise "estate".
     iht: str | None = None
     iht_relief: float = 0.0  # business / agricultural relief, as a share
+    # Who it is left to on death (a key of LEFT_TO): "" follows the will's residue.
+    left_to: str = ""
 
     @property
     def iht_treatment(self) -> str:
@@ -380,6 +384,19 @@ class PastGift:
     owner: str | None = None
 
 
+# Who an asset is left to on death. "children" means direct descendants (children,
+# grandchildren, step-children), who can inherit a home with the residence nil
+# rate band; "trust" is a discretionary trust (taxable, no residence band).
+LEFT_TO = {
+    "": "As the will's residue",
+    "partner": "Spouse or civil partner",
+    "children": "Children or grandchildren",
+    "family": "Other people",
+    "charity": "Charity",
+    "trust": "Discretionary trust",
+}
+
+
 @dataclass
 class IHTSettings:
     """Inheritance tax rules and the assumptions for an IHT valuation."""
@@ -406,6 +423,12 @@ class IHTSettings:
     annual_exemption: float = 3_000
     # Count pensions in a valuation "now" even before 6 April 2027 (to show the new rules).
     pensions_now: bool = True
+    # The wills (keys of LEFT_TO). On the second-death basis, who dies first, who
+    # gets the residue on the first death, and who gets it on the second death.
+    # Each account or property can be left to someone else (its ``left_to``).
+    first_death: str = "client"
+    residue_first: str = "partner"
+    residue_second: str = "children"
 
 
 @dataclass
