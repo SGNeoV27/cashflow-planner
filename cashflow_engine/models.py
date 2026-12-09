@@ -160,6 +160,11 @@ class Pot:
     # total value there replace any "platform" charge in ``charges``.
     platform: str | None = None
     wrapper: str | None = None  # e.g. "isa", "pension_choice"; None = from the pot type
+    # Inheritance tax: "estate" (left in the residual estate), "exempt" (to a
+    # spouse or charity) or "outside" (outside the estate, e.g. written in trust).
+    # Pensions count in the estate only on deaths from 6 April 2027.
+    iht: str = "estate"
+    iht_relief: float = 0.0  # business / agricultural relief, as a share (1.0 = 100%)
 
     def active_charges(self) -> list[Charge]:
         """Ongoing charges that apply: the firm's own only on managed products."""
@@ -293,6 +298,15 @@ class Asset:
     sale_pot_id: str | None = None
     # Base cost for CGT on a sale (investment property only). None = no gain.
     cost_basis: float | None = None
+    # Inheritance tax: "rnrb" (a home left to direct descendants, which can use
+    # the residence nil rate band), "estate", "exempt" or "outside". None = "rnrb"
+    # for the main residence, otherwise "estate".
+    iht: str | None = None
+    iht_relief: float = 0.0  # business / agricultural relief, as a share
+
+    @property
+    def iht_treatment(self) -> str:
+        return self.iht or ("rnrb" if self.kind == "main_residence" else "estate")
 
     @property
     def is_property(self) -> bool:
@@ -303,7 +317,7 @@ class Asset:
         return self.value * self.share
 
 
-EVENT_KINDS = ["property_purchase", "home_improvements", "vehicle", "gift", "care", "healthcare", "other"]
+EVENT_KINDS = ["property_purchase", "home_improvements", "vehicle", "gift", "trust", "care", "healthcare", "other"]
 
 
 @dataclass
@@ -312,6 +326,37 @@ class LifeEvent(CashflowItem):
 
     pot_id: str | None = None  # None = paid from cashflow (any shortfall drawn in the usual order)
     kind: str = "other"
+    # For gifts, how inheritance tax treats them: "pet" (potentially exempt: to a
+    # person or a bare trust), "clt" (chargeable: e.g. a discretionary trust) or
+    # "exempt" (spouse, charity, annual exemption, normal expenditure out of income).
+    # None = "pet" for a gift event, otherwise not a gift.
+    gift_type: str | None = None
+
+    @property
+    def iht_gift(self) -> str | None:
+        if self.gift_type:
+            return None if self.gift_type == "none" else self.gift_type
+        return "pet" if self.kind in ("gift", "trust") else None
+
+
+@dataclass
+class AnnuityPurchase:
+    """Buying a lifetime annuity with a pension pot.
+
+    At ``age`` (the pot owner's), ``tax_free_share`` of the pot is taken as
+    tax-free cash (paid into ``cash_pot_id``, or the first cash account) and the
+    rest buys an annuity. The annuity pays ``rate`` x the purchase price a year
+    (taxable, for life), rising by ``increase`` (None = with inflation), and has
+    no value on death.
+    """
+
+    name: str
+    pot_id: str
+    age: int
+    tax_free_share: float = 0.25
+    rate: float = 0.0
+    increase: float | None = 0.0
+    cash_pot_id: str | None = None
 
 
 @dataclass
@@ -322,6 +367,45 @@ class OneOffCharge:
     pot_id: str
     rate: float
     age: int
+
+
+@dataclass
+class PastGift:
+    """A gift made before the plan started, still within the IHT 7-year window."""
+
+    name: str
+    amount: float
+    date: date
+    gift_type: str = "pet"  # "pet" | "clt"
+    owner: str | None = None
+
+
+@dataclass
+class IHTSettings:
+    """Inheritance tax rules and the assumptions for an IHT valuation."""
+
+    nil_rate_band: float = 325_000
+    residence_nil_rate_band: float = 175_000
+    taper_threshold: float = 2_000_000  # the residence band falls £1 for every £2 above this
+    rate: float = 0.40
+    # The bands stay frozen in cash terms until the start of this tax year, then
+    # are assumed to rise with inflation.
+    frozen_until: int = 2031
+    # Unused pension funds count in the estate on deaths from this date.
+    pensions_from: date = field(default_factory=lambda: date(2027, 4, 6))
+    # "second_death": a couple leaving everything to each other, so the survivor's
+    # estate has both nil rate bands. "single": the client's own estate.
+    basis: str = "second_death"
+    # Share (0-1) of a previous late spouse's bands that the client can claim.
+    transferred_nrb: float = 0.0
+    transferred_rnrb: float = 0.0
+    # The client's age at the assumed death; None = values now (as at the plan start).
+    death_age: int | None = None
+    # Each giver's £3,000 a year annual exemption, set against gifts when they fail.
+    use_annual_exemptions: bool = False
+    annual_exemption: float = 3_000
+    # Count pensions in a valuation "now" even before 6 April 2027 (to show the new rules).
+    pensions_now: bool = True
 
 
 @dataclass
@@ -356,6 +440,7 @@ class Assumptions:
     tax_rules: TaxRules = field(default_factory=TaxRules)
     # Platform charge tables used by this plan (a copy of the firm's, editable per client).
     platforms: list[Platform] = field(default_factory=list)
+    iht: IHTSettings = field(default_factory=IHTSettings)
 
 
 @dataclass
@@ -371,6 +456,10 @@ class Plan:
     events: list[LifeEvent] = field(default_factory=list)
     # Property and other assets that aren't drawn on for spending.
     assets: list[Asset] = field(default_factory=list)
+    annuities: list[AnnuityPurchase] = field(default_factory=list)
+    # Gifts made before the plan starts (for the inheritance tax 7-year rule).
+    past_gifts: list[PastGift] = field(default_factory=list)
+    description: str = ""  # what this plan or scenario is, for reports
     # Pots drawn, in order, to cover a shortfall. Pots not listed are never drawn.
     withdrawal_order: list[str] = field(default_factory=list)
     assumptions: Assumptions = field(default_factory=Assumptions)

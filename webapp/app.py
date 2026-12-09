@@ -24,7 +24,8 @@ from fact_find_import import read_fact_find
 from fact_find_import.factfind import FactFind
 from fact_find_import.reader import UnknownFormat
 from fact_find_import.to_plan import to_plan
-from reporting import build, render_pdf, render_xlsx
+from cashflow_engine.models import IHTSettings
+from reporting import build, build_iht, render_iht_pdf, render_pdf, render_xlsx
 
 STATIC = Path(__file__).parent / "static"
 DEFAULT_DB = Path(os.environ.get("CASHFLOW_DB", Path.home() / "CashflowPlanner" / "clients.db"))
@@ -221,6 +222,60 @@ def compare(cid: str):
 @app.get("/api/clients/{cid}/audit")
 def audit(cid: str):
     return to_dict(store().audit_trail(cid))
+
+
+# -- inheritance tax ----------------------------------------------------------
+def _iht_inputs(cid: str, body: dict):
+    s = store()
+    names = body.get("plans") or s.plan_names(cid)
+    plans = [s.load_plan(cid, n) for n in names]
+    if not plans:
+        raise HTTPException(400, "Choose at least one forecast")
+    for p in plans:
+        d = (body.get("descriptions") or {}).get(p.name)
+        if d is not None:
+            p.description = d
+    settings = from_dict(IHTSettings, body["settings"]) if body.get("settings") else plans[0].assumptions.iht
+    return plans, settings
+
+
+@app.post("/api/clients/{cid}/iht")
+def iht(cid: str, body: dict = Body(...)):
+    """IHT on each chosen forecast, on the same settings, for the IHT screen."""
+    plans, settings = _iht_inputs(cid, body)
+    try:
+        d = build_iht(plans, settings)
+    except (KeyError, ValueError, TypeError) as e:
+        raise HTTPException(400, f"Could not value the estate: {e}")
+    return {"settings": to_dict(settings), "results": to_dict(d.results), "by_age": d.by_age,
+            "descriptions": {p.name: p.description for p in plans}}
+
+
+@app.post("/api/clients/{cid}/iht/save")
+def save_iht(cid: str, body: dict = Body(...)):
+    """Keep the IHT settings with the Baseline and each forecast's description."""
+    s = store()
+    settings = from_dict(IHTSettings, body["settings"])
+    for n in s.plan_names(cid):
+        p = s.load_plan(cid, n)
+        d = (body.get("descriptions") or {}).get(n, p.description)
+        changed = d != p.description or (n == "Baseline" and p.assumptions.iht != settings)
+        if changed:
+            p.description = d
+            if n == "Baseline":
+                p.assumptions.iht = settings
+            s.save_plan(cid, p, body.get("note") or "Inheritance tax settings")
+    return {"ok": True}
+
+
+@app.post("/api/clients/{cid}/iht/pdf")
+def iht_pdf(cid: str, body: dict = Body(...)):
+    plans, settings = _iht_inputs(cid, body)
+    content = render_iht_pdf(build_iht(plans, settings, adviser=body.get("adviser") or None))
+    safe = "".join(ch for ch in plans[0].client.name if ch.isalnum() or ch in " -_").strip()
+    filename = f"IHT scenarios - {safe or 'client'} - {date.today():%Y-%m-%d}.pdf"
+    return Response(content, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 # -- forecasting ------------------------------------------------------------

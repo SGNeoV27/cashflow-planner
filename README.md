@@ -78,6 +78,23 @@ Scenarios (`Scenario`, `long_term_care`) work on a copy of the baseline plan,
 so the baseline is never changed. A scenario can override assumptions or pot
 rates, add or remove items, or change the withdrawal order.
 
+## Property and inheritance tax
+
+Property and other non-liquid assets (`Plan.assets`) are shown beside the
+savings as net worth. They have a share owned, growth, a mortgage, and an
+optional purchase or sale (proceeds into an account after costs, the mortgage
+and CGT). They are not drawn on to fund spending.
+
+`cashflow_engine.iht.iht_valuation(plan)` values the estate now or at an
+assumed age at death and works out inheritance tax: second-death or single
+basis, nil rate and residence nil rate bands with the £2m taper, pensions in
+the estate from 6 April 2027, PETs and CLTs under the 7-year rule with taper
+relief, annuity purchases (no value on death), exempt items, business relief
+and mortgages. The app's "Inheritance tax" page compares the client's saved
+forecasts as IHT scenarios and downloads the IHT scenario report
+(`reporting.render_iht_pdf`). Each figure reproduces the firm's example IHT
+report to the penny.
+
 ## Checked against Voyant
 
 `tests/test_voyant_baseline.py` rebuilds a real Voyant "Current Situation"

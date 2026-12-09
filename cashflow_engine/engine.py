@@ -66,6 +66,8 @@ class PotYear:
     cost_basis: float = 0.0  # base cost at the end of the year (CGT pots)
     surplus_saved: float = 0.0
     asset_sales: float = 0.0  # property sale proceeds paid in
+    transfers_in: float = 0.0  # e.g. tax-free cash paid in from an annuity purchase
+    annuity_purchase: float = 0.0  # pension used to buy an annuity (leaves the pot)
     growth: float = 0.0
     closing: float = 0.0
     crystallised: float = 0.0
@@ -122,6 +124,8 @@ class YearRow:
     liabilities: float = 0.0  # mortgages outstanding at the end of the year
     asset_sales: float = 0.0  # net sale proceeds paid into the cashflow (not into an account)
     asset_purchases: float = 0.0
+    annuity_income: float = 0.0  # gross annuity income (included in total_income)
+    annuities_bought: float = 0.0  # pension used to buy annuities this year
     net_worth_start: float = 0.0  # savings_start + assets - mortgages at the start of the year
     net_worth: float = 0.0  # savings_end + asset_value - liabilities
 
@@ -310,6 +314,9 @@ def project(plan: Plan) -> Forecast:
                 return p.id
         return plan.pots[0].id if plan.pots else None
 
+    # Annuities bought so far: (yearly income in today's terms at purchase, increase, owner, elapsed at purchase).
+    annuity_streams: list[tuple[float, float | None, str, float]] = []
+
     rows: list[YearRow] = []
     elapsed = 0.0
     for age in range(start_age, a.end_age):
@@ -428,9 +435,44 @@ def project(plan: Plan) -> Forecast:
                 if not c.external:
                     contributions_from_cashflow += amt
 
+        # 2b. Annuities bought this year: tax-free cash to an account, the rest buys income.
+        annuities_bought = 0.0
+        annuity_tfc: dict[str, float] = {}
+        for an in getattr(plan, "annuities", None) or []:
+            if an.pot_id not in pots or bal[an.pot_id] <= 0.005:
+                continue
+            pot = pots[an.pot_id]
+            who = pension_owner(pot)
+            if age_on(people[who].date_of_birth, ys) != an.age:
+                continue
+            value = bal[an.pot_id]
+            uncryst = value - cryst[an.pot_id]
+            tfc = max(0.0, min(uncryst * an.tax_free_share, lsa_left[who]))
+            price = value - tfc
+            bal[an.pot_id] = 0.0
+            cryst[an.pot_id] = 0.0
+            lsa_left[who] -= tfc
+            pys[an.pot_id].tax_free += tfc
+            pys[an.pot_id].annuity_purchase += price
+            annuity_tfc[who] = annuity_tfc.get(who, 0.0) + tfc
+            annuities_bought += price
+            target = an.cash_pot_id if an.cash_pot_id in pots else default_cash_pot()
+            if target and target != an.pot_id:
+                bal[target] += tfc
+                base[target] += tfc
+                pys[target].transfers_in += tfc
+            annuity_streams.append((price * an.rate, an.increase, who, elapsed))
+
         # 3. Income and income tax on it.
         income = 0.0
         taxable = {who: 0.0 for who in people}
+        annuity_income = 0.0
+        for base_amt, inc, who, e0 in annuity_streams:
+            amt = base_amt * index(inc, elapsed - e0) * f
+            annuity_income += amt
+            income += amt
+            if not net_basis:
+                taxable[who] += amt
         earnings = {who: {"employment": 0.0, "self_employment": 0.0} for who in people}
         for i in plan.incomes:
             amt = amount(i)
@@ -459,7 +501,7 @@ def project(plan: Plan) -> Forecast:
         # CGT is worked out on each person's gains so far this year, on top of
         # their taxable income known at the time of each sale.
         gs = {who: {"gains": 0.0, "cgt": 0.0} for who in people}
-        tfc_by = {who: 0.0 for who in people}
+        tfc_by = {who: annuity_tfc.get(who, 0.0) for who in people}
 
         def cgt_parts(extra_gain: float, owner) -> dict[str, float]:
             out = {}
@@ -759,6 +801,8 @@ def project(plan: Plan) -> Forecast:
                 liabilities=liabilities,
                 asset_sales=sales_to_cashflow,
                 asset_purchases=purchases,
+                annuity_income=annuity_income,
+                annuities_bought=annuities_bought,
                 net_worth_start=savings_start + sum(y.opening for y in ays.values()) - mortgage_start,
                 net_worth=sum(bal.values()) - overdraft + asset_value - liabilities,
             )

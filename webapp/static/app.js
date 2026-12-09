@@ -14,7 +14,10 @@ const COLOURS = ["#1f5f8b", "#3d9970", "#e0a030", "#8e5ea2", "#c0504d", "#4bacc6
 const INCOME_KINDS = ["employment", "self_employment", "state_pension", "db_pension", "rental", "investment", "other"];
 const ASSET_KINDS = { main_residence: "Main residence", second_home: "Second / holiday home", buy_to_let: "Buy to let", commercial: "Commercial property",
   land: "Land", business: "Business interest", chattels: "Chattels / possessions", other: "Other asset" };
-const EVENT_KINDS = ["property_purchase", "home_improvements", "vehicle", "gift", "care", "healthcare", "other"];
+const POT_IHT = { estate: "Residual estate", exempt: "Exempt (spouse/charity)", outside: "Outside estate (trust)" };
+const ASSET_IHT = { "": "Auto (home → RNRB)", rnrb: "Home to direct descendants (RNRB)", estate: "Residual estate", exempt: "Exempt (spouse/charity)", outside: "Outside estate (trust)" };
+const GIFT_TYPE_OPTS = { "": "Auto (gift/trust → PET)", pet: "PET", clt: "CLT (discretionary trust)", exempt: "Exempt", none: "Not a gift" };
+const EVENT_KINDS = ["property_purchase", "home_improvements", "vehicle", "gift", "trust", "care", "healthcare", "other"];
 const CHARGE_KINDS = { fmc: "Fund management (FMC/OCF)", platform: "Platform", dfm: "DFM", transaction: "Transaction costs", adviser: "Adviser (managed only)", other: "Other ongoing", fixed: "Fixed annual fee" };
 const FIRM_KINDS = ["adviser"];
 const METHODS = { ufpls: "UFPLS (25% tax-free)", drawdown: "Drawdown (taxable)", tax_free_cash: "Tax-free cash only" };
@@ -89,6 +92,7 @@ async function route() {
     if (parts[0] === "unlock") return unlockView(st);
     if (parts[0] === "client" && parts[2] === "compare") return compareView(parts[1]);
     if (parts[0] === "client" && parts[2] === "audit") return auditView(parts[1]);
+    if (parts[0] === "client" && parts[2] === "iht") return ihtView(parts[1]);
     if (parts[0] === "client") return planView(parts[1], parts[3] || "Baseline");
     if (parts[0] === "review") return reviewView();
     if (parts[0] === "settings") return settingsView();
@@ -267,7 +271,7 @@ function bindPlatforms(list, root, changed) {
 }
 
 // ---------------------------------------------------------------- plan editor
-const OWNER_TABS = ["pots", "assets", "incomes", "expenses", "contributions", "withdrawals", "events"];
+const OWNER_TABS = ["pots", "assets", "past_gifts", "incomes", "expenses", "contributions", "withdrawals", "events"];
 const ITEM_COLS = [
   ["name", "Description", "text"], ["amount", "Amount £", "num"], ["frequency", "Frequency", FREQS],
   ["start_age", "From age", "int"], ["end_age", "To age", "int?"], ["inflation", "Increase %", "pct?"], ["category", "Category", "text?"]];
@@ -278,16 +282,17 @@ const SPECS = {
     ["growth_rate", "Gross growth %", "growth"], ["platform", "Platform", "platform"], ["wrapper", "Wrapper", "wrapper"], ["managed", "Managed by us", "bool"], ["transfer", "Transfer in", "bool"], ["initial_fee", "Initial fee %", "pct"],
     ["_charges", "Charges", "charges"], ["_net", "Net growth %", "net"],
     ["tax_mode", "Tax", { flat: "Flat rate", uk: "UK income tax", cgt: "Capital Gains Tax" }], ["withdrawal_method", "Pension withdrawals", METHODS], ["tax_rate", "Flat tax %", "pct"],
-    ["cost_basis", "Base cost £ (CGT)", "num?"]],
-    blank: () => ({ id: "pot" + Date.now().toString(36), name: "New pot", type: "isa", value: 0, growth_rate: growthFor(SETTINGS, { type: "isa" }), growth_custom: false,
+    ["cost_basis", "Base cost £ (CGT)", "num?"], ["iht", "IHT", POT_IHT], ["iht_relief", "BR/AR relief %", "pct"]],
+    blank: () => ({ id: "pot" + Date.now().toString(36), iht: "estate", iht_relief: 0, name: "New pot", type: "isa", value: 0, growth_rate: growthFor(SETTINGS, { type: "isa" }), growth_custom: false,
       atr: SETTINGS.default_atr, charge_rate: 0, charges: JSON.parse(JSON.stringify(SETTINGS.charges.isa || [])), tax_rate: 0, tax_mode: "flat", withdrawal_method: "ufpls", crystallised: 0, owner: null,
       managed: false, transfer: false, initial_fee: SETTINGS.initial_fee, cost_basis: null, platform: SETTINGS.default_platform, wrapper: null }) },
   assets: { title: "Property and other assets", cols: [["name", "Name", "text"], ["kind", "Type", ASSET_KINDS], ["value", "Value £ (whole)", "num"], ["share", "Share owned %", "pct"],
     ["growth_rate", "Growth %", "pct?"], ["mortgage", "Mortgage £", "num"], ["mortgage_end_age", "Mortgage repaid by age", "int?"],
     ["buy_age", "Buy at age", "int?"], ["buy_pot_id", "Paid from", "pot?"], ["sell_age", "Sell at age", "int?"], ["sale_costs", "Selling costs %", "pct"],
-    ["sale_pot_id", "Proceeds into", "potcash"], ["cost_basis", "Base cost £ (CGT)", "num?"]],
+    ["sale_pot_id", "Proceeds into", "potcash"], ["cost_basis", "Base cost £ (CGT)", "num?"],
+    ["iht", "IHT", ASSET_IHT], ["iht_relief", "BR/AR relief %", "pct"]],
     blank: () => ({ id: "asset" + Date.now().toString(36), name: "Main residence", kind: "main_residence", value: 0, share: 1, owner: null, growth_rate: null,
-      mortgage: 0, mortgage_end_age: null, buy_age: null, buy_pot_id: null, sell_age: null, sale_costs: 0, sale_pot_id: null, cost_basis: null }) },
+      mortgage: 0, mortgage_end_age: null, buy_age: null, buy_pot_id: null, sell_age: null, sale_costs: 0, sale_pot_id: null, cost_basis: null, iht: null, iht_relief: 0 }) },
   incomes: { title: "Income", cols: [...ITEM_COLS.slice(0, 6), ["kind", "Type", INCOME_KINDS], ["taxable", "Taxable (gross)", "bool"], ["asset_id", "Tied to asset", "asset?"], ...DATE_COLS],
     blank: (p) => ({ name: "Income", amount: 0, frequency: "annual", start_age: startAge(p), end_age: null, inflation: null, category: null, kind: "other", taxable: false }) },
   expenses: { title: "Expenditure", cols: [...ITEM_COLS, ["asset_id", "Tied to asset", "asset?"]], blank: (p) => ({ name: "Expense", amount: 0, frequency: "monthly", start_age: startAge(p), end_age: null, inflation: null, category: null }) },
@@ -299,8 +304,13 @@ const SPECS = {
       pot_id: p.pots.find((x) => x.type === "pension")?.id || p.pots[0]?.id, basis: "net", method: null }) },
   events: { title: "Life events", cols: [["name", "Event", "text"], ["kind", "Type", EVENT_KINDS], ["amount", "Amount £", "num"],
     ["frequency", "One-off or recurring", FREQS], ["start_age", "At / from age", "int"], ["end_age", "To age", "int?"], ["inflation", "Rises with inflation", "inflbool"],
-    ["pot_id", "Paid from", "pot?"], ["start_date", "Or on date", "date?"]],
+    ["pot_id", "Paid from", "pot?"], ["start_date", "Or on date", "date?"], ["gift_type", "Gift for IHT", GIFT_TYPE_OPTS]],
     blank: (p) => ({ name: "Event", kind: "other", amount: 0, frequency: "one_off", start_age: startAge(p) + 1, end_age: null, inflation: null, category: null, pot_id: null }) },
+  annuities: { title: "Annuity purchases", cols: [["name", "Description", "text"], ["pot_id", "Pension used", "pot"], ["age", "At owner's age", "int"],
+    ["tax_free_share", "Tax-free cash %", "pct"], ["rate", "Annuity rate %", "pct"], ["increase", "Increase %", "pct?"], ["cash_pot_id", "Tax-free cash into", "potcash"]],
+    blank: (p) => ({ name: "Lifetime annuity", pot_id: p.pots.find((x) => x.type === "pension")?.id || p.pots[0]?.id, age: startAge(p), tax_free_share: 0.25, rate: 0.065, increase: 0, cash_pot_id: null }) },
+  past_gifts: { title: "Gifts before the plan", cols: [["name", "Gift", "text"], ["amount", "Amount £", "num"], ["date", "Date", "date?"], ["gift_type", "Type", { pet: "PET (person / bare trust)", clt: "CLT (discretionary trust)" }]],
+    blank: () => ({ name: "Gift", amount: 0, date: null, gift_type: "pet", owner: null }) },
   one_off_charges: { title: "One-off charges", cols: [["name", "Description", "text"], ["pot_id", "From", "pot"], ["rate", "Rate %", "pct"], ["age", "At age", "int"]],
     blank: (p) => ({ name: "Initial advice fee", pot_id: p.pots[0]?.id, rate: 0.03, age: startAge(p) }) },
 };
@@ -319,7 +329,7 @@ async function planView(cid, name) {
   const { plan, versions } = await api(`/api/clients/${cid}/plans/${encodeURIComponent(name)}`);
   SETTINGS = await api("/api/settings");
   nav([["#/clients", "Clients", false], [`#/client/${cid}/plan/Baseline`, client.name, true],
-       [`#/client/${cid}/compare`, "Compare scenarios", false], [`#/client/${cid}/audit`, "Audit trail", false]]);
+       [`#/client/${cid}/compare`, "Compare scenarios", false], [`#/client/${cid}/iht`, "Inheritance tax", false], [`#/client/${cid}/audit`, "Audit trail", false]]);
   let tab = "pots", selected = null, forecast = null, timer = null;
   // The plan keeps its own copy of the platform tables (older plans start from the firm's).
   function planPlatforms(copy) {
@@ -333,6 +343,8 @@ async function planView(cid, name) {
   let chargePot = null;
   plan.events ||= [];
   plan.assets ||= [];
+  plan.annuities ||= [];
+  plan.past_gifts ||= [];
   if (!plan.assumptions.atr_returns || !Object.keys(plan.assumptions.atr_returns).length)
     plan.assumptions.atr_returns = Object.fromEntries(Object.entries(SETTINGS.atr_table).map(([k, v]) => [k, { ...v }]));
   plan.assumptions.return_scenario ||= "central";
@@ -344,7 +356,9 @@ async function planView(cid, name) {
     expenses: "Increase blank = rises with inflation (keeps its value in today's terms). One-off items happen once, at the 'from' age.",
     withdrawals: "Income taken from a pot on a schedule. 'Net' means the amount the client receives after tax: the gross withdrawal is worked out. To have pensions automatically top up spending instead (for example, less once the State Pension starts), leave this empty and put the pension in the withdrawal order.",
     assets: "Property and other assets aren't drawn on to pay for spending; they're shown as net worth beside the savings, and count for inheritance tax. Value is the whole property's value today; Share owned is the clients' part (e.g. 50% of a flat owned with a son). Growth blank = rises with inflation. The mortgage is the clients' share of the debt: repaid evenly by the age given (put the repayments in Expenditure), or interest-only if blank. To sell, give an age: the proceeds after costs, the mortgage and CGT (investment property, if a base cost is given) go into the chosen account, or the first cash account. To buy later, give an age and where the money comes from (the price less any mortgage). Tie rent or running costs to an asset on the Income and Expenditure tabs so they stop when it's sold.",
-    events: "Events are shown on the charts and in the report. 'Paid from' a pot takes the money straight from that pot; 'Cashflow' adds it to spending, funded in the withdrawal order. Untick 'Rises with inflation' for a fixed cash amount.",
+    annuities: "Buying a lifetime annuity with a pension: the tax-free cash share goes to a cash account and the rest buys taxable income for life (the annuity rate is the yearly income as a % of the price). The annuity has no value on death, so the pension leaves the estate for inheritance tax.",
+    past_gifts: "Gifts made in the 7 years before the plan starts. If death is within 7 years of a gift it uses the nil rate band first.",
+    events: "Events are shown on the charts and in the report. Gifts (type gift or trust) count for inheritance tax as PETs unless you choose otherwise: they leave the estate, and fail if death is within 7 years. 'Paid from' a pot takes the money straight from that pot; 'Cashflow' adds it to spending, funded in the withdrawal order. Untick 'Rises with inflation' for a fixed cash amount.",
   };
   function chargesEditor(pot) {
     const ch = pot.charges?.length ? pot.charges : (pot.charge_rate ? [{ kind: "other", rate: pot.charge_rate, amount: 0, name: "Ongoing charges" }] : []);
@@ -565,7 +579,7 @@ async function planView(cid, name) {
       el.onchange = () => {
         const row = rows[+el.dataset.r];
         let v = read(el, t);
-        if (el.dataset.c === "method" && v === "") v = null;
+        if (["method", "iht", "gift_type"].includes(el.dataset.c) && v === "") v = null;
         row[el.dataset.c] = v;
         if (el.dataset.c === "growth_rate") row.growth_custom = true;
         if (tab === "pots" && el.dataset.c === "platform" && v) planPlatforms(true);
@@ -802,7 +816,7 @@ async function planView(cid, name) {
 async function compareView(cid) {
   const client = await api(`/api/clients/${cid}`);
   nav([["#/clients", "Clients", false], [`#/client/${cid}/plan/Baseline`, client.name, false],
-       [`#/client/${cid}/compare`, "Compare scenarios", true], [`#/client/${cid}/audit`, "Audit trail", false]]);
+       [`#/client/${cid}/compare`, "Compare scenarios", true], [`#/client/${cid}/iht`, "Inheritance tax", false], [`#/client/${cid}/audit`, "Audit trail", false]]);
   const fs = await api(`/api/clients/${cid}/compare`);
   $app.innerHTML = `<h1>Compare scenarios: ${esc(client.name)}</h1>
     <div class="panel"><div class="chart" style="height:380px"><canvas id="cmp"></canvas></div></div>
@@ -819,11 +833,121 @@ async function compareView(cid) {
       plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${gbp(c.raw)}` } }, legend: { position: "bottom" } } } });
 }
 
+// ---------------------------------------------------------------- inheritance tax
+const gbp2 = (v) => (v == null ? "–" : (v < -0.004 ? "-£" : "£") + Math.abs(v).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const IHT_PLANNING = { estate: "Leave to residual estate", rnrb: "Legacy to direct descendant (RNRB)", exempt: "Exempt (spouse / charity)",
+  outside: "Outside the estate (e.g. in trust)", pension_excluded: "Outside the estate (before 6 April 2027)" };
+async function ihtView(cid) {
+  const client = await api(`/api/clients/${cid}`);
+  nav([["#/clients", "Clients", false], [`#/client/${cid}/plan/Baseline`, client.name, false],
+       [`#/client/${cid}/compare`, "Compare scenarios", false], [`#/client/${cid}/iht`, "Inheritance tax", true], [`#/client/${cid}/audit`, "Audit trail", false]]);
+  const base = (await api(`/api/clients/${cid}/plans/Baseline`)).plan;
+  const settings = JSON.parse(JSON.stringify(base.assumptions.iht || {}));
+  const names = client.plans;
+  const descriptions = {};
+  for (const n of names) descriptions[n] = n === "Baseline" ? base.description || "" : (await api(`/api/clients/${cid}/plans/${encodeURIComponent(n)}`)).plan.description || "";
+  const chosen = new Set(names);
+  let res = null, timer = null, open = null;
+  const couple = !!base.partner;
+  const num = (k, step = "any", w = 110) => `<input type="number" step="${step}" data-s="${k}" value="${settings[k] ?? ""}" style="width:${w}px">`;
+  const pctIn = (k) => `<input type="number" step="1" data-sp="${k}" value="${Math.round((settings[k] || 0) * 100)}" style="width:70px">`;
+  $app.innerHTML = `<h1>Inheritance tax: ${esc(client.name)}</h1>
+    <div class="grid2"><div>
+      <div class="panel"><h2>Settings</h2>
+        <div class="row"><label>Basis<select data-s="basis"><option value="second_death">Second death (couple)</option><option value="single">Single estate</option></select></label>
+          <label>Value the estate<select id="when"><option value="now">Now (no growth)</option><option value="age">At the client's age…</option></select></label>
+          <label id="ageL">Client's age at death ${num("death_age", "1", 70)}</label></div>
+        <div class="row"><label>Nil rate band £ ${num("nil_rate_band")}</label><label>Residence NRB £ ${num("residence_nil_rate_band")}</label>
+          <label>RNRB taper above £ ${num("taper_threshold")}</label><label>Rate % ${pctIn("rate")}</label></div>
+        <div class="row"><label>Bands frozen until April ${num("frozen_until", "1", 80)}</label><label>Pensions in the estate from <input type="date" data-s="pensions_from" value="${esc(settings.pensions_from)}"></label>
+          <label><input type="checkbox" data-sb="pensions_now" ${settings.pensions_now ? "checked" : ""}> Count pensions in a valuation now</label></div>
+        <div class="row"><label>Transferred NRB % (previous late spouse) ${pctIn("transferred_nrb")}</label><label>Transferred RNRB % ${pctIn("transferred_rnrb")}</label>
+          <label><input type="checkbox" data-sb="use_annual_exemptions" ${settings.use_annual_exemptions ? "checked" : ""}> Apply £3,000 annual exemptions to failed gifts</label></div>
+        <p class="muted" style="font-size:12px">Each asset's IHT treatment (residual estate, home to direct descendants, exempt, outside the estate, business relief), gifts (life events of type gift or trust), annuity purchases and gifts made before the plan are set in each forecast's plan editor.</p>
+      </div>
+      <div class="panel"><h2>Forecasts to compare</h2><table>${names.map((n) => `<tr><td><input type="checkbox" data-p="${esc(n)}" checked></td>
+        <td><a href="#/client/${cid}/plan/${encodeURIComponent(n)}">${esc(n)}</a></td><td><input data-d="${esc(n)}" value="${esc(descriptions[n])}" placeholder="Short description for the report" style="width:320px"></td></tr>`).join("")}</table>
+        <p class="muted" style="font-size:12px">Make scenarios (sell the home, gifts, a bond in trust, annuities) by saving copies of the Baseline from the plan editor, then tick them here. Every forecast is valued on the settings above.</p>
+        <div class="row"><label>Created by (for the report) <input id="adv" value="${esc(localStorage.getItem("adviserName") || "")}"></label></div>
+        <p><button id="ihtSave">Save settings and descriptions</button> <button class="ghost" id="ihtPdf">Download IHT report (PDF)</button> <span id="ihtMsg" class="muted"></span></p></div>
+    </div><div class="sticky">
+      <div class="panel"><div class="chart" style="height:${Math.max(220, names.length * 55)}px"><canvas id="ihtCh"></canvas></div></div>
+      <div class="panel"><h2>IHT if death happens later (${esc(names[0])})</h2><div class="chart" style="height:220px"><canvas id="ihtAge"></canvas></div></div>
+    </div></div>
+    <div class="panel"><h2>Summary</h2><div id="ihtSum" class="scroll"></div></div>
+    <div class="panel" id="ihtDetail"></div>`;
+  document.querySelector("[data-s=basis]").value = couple ? settings.basis || "second_death" : "single";
+  const when = document.getElementById("when"), ageL = document.getElementById("ageL");
+  when.value = settings.death_age == null ? "now" : "age"; ageL.style.display = when.value === "now" ? "none" : "";
+  const msg = (t) => (document.getElementById("ihtMsg").textContent = t);
+  const body = () => ({ settings, plans: names.filter((n) => chosen.has(n)), descriptions, adviser: document.getElementById("adv").value });
+  function refresh() { clearTimeout(timer); timer = setTimeout(async () => {
+    try { res = await api(`/api/clients/${cid}/iht`, { body: body() }); msg(""); draw(); } catch (e) { msg(e.message); } }, 200); }
+  document.querySelectorAll("[data-s]").forEach((el) => (el.onchange = el.oninput = () => {
+    const k = el.dataset.s; settings[k] = el.type === "number" ? (el.value === "" ? null : +el.value) : el.value; refresh(); }));
+  document.querySelectorAll("[data-sp]").forEach((el) => (el.onchange = el.oninput = () => { settings[el.dataset.sp] = (+el.value || 0) / 100; refresh(); }));
+  document.querySelectorAll("[data-sb]").forEach((el) => (el.onchange = () => { settings[el.dataset.sb] = el.checked; refresh(); }));
+  when.onchange = () => { ageL.style.display = when.value === "now" ? "none" : ""; settings.death_age = when.value === "now" ? null : (settings.death_age || 85);
+    document.querySelector("[data-s=death_age]").value = settings.death_age ?? ""; refresh(); };
+  document.querySelectorAll("[data-p]").forEach((el) => (el.onchange = () => { el.checked ? chosen.add(el.dataset.p) : chosen.delete(el.dataset.p); refresh(); }));
+  document.querySelectorAll("[data-d]").forEach((el) => (el.oninput = () => { descriptions[el.dataset.d] = el.value; refresh(); }));
+  document.getElementById("adv").onchange = (e) => localStorage.setItem("adviserName", e.target.value);
+  document.getElementById("ihtSave").onclick = async () => { await api(`/api/clients/${cid}/iht/save`, { body: body() }); msg("Saved."); };
+  document.getElementById("ihtPdf").onclick = async () => {
+    msg("Preparing…");
+    const r = await fetch(`/api/clients/${cid}/iht/pdf`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body()) });
+    if (!r.ok) { msg((await r.json()).detail || "Failed"); return; }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob());
+    a.download = (r.headers.get("Content-Disposition") || "").split('filename="')[1]?.replace('"', "") || "IHT report.pdf"; a.click(); msg("");
+  };
+  function draw() {
+    const rs = res.results, gifts = rs.some((r) => r.outcomes.length > 1), b0 = rs[0]?.outcomes[0].total_tax || 0;
+    document.getElementById("ihtSum").innerHTML = `<table><tr><th>Forecast</th><th class="num">Gross estate</th><th class="num">Lifetime gifts</th>
+      <th class="num">IHT${gifts ? " – death after 7 years" : ""}</th>${gifts ? `<th class="num">IHT – death within 7 years</th>` : ""}<th class="num">Saving vs ${esc(rs[0]?.plan_name || "")}</th><th class="num">Passing to family</th><th></th></tr>
+      ${rs.map((r, i) => { const a = r.outcomes[0], w = r.outcomes[r.outcomes.length - 1];
+        return `<tr><td><b>${esc(r.plan_name)}</b><br><span class="muted">${esc(r.description)}</span></td><td class="num">${gbp2(a.gross_estate)}</td><td class="num">${gbp2(a.gifts)}</td>
+        <td class="num">${gbp2(a.total_tax)}</td>${gifts ? `<td class="num">${gbp2(w.total_tax)}</td>` : ""}<td class="num">${gbp2(b0 - a.total_tax)}</td><td class="num">${gbp2(a.passing_to_family)}</td>
+        <td><button class="small ghost" data-open="${i}">Details</button></td></tr>`; }).join("")}</table>
+      <p class="muted" style="font-size:12px">${rs[0] ? (rs[0].valuation === "now" ? `Values as at ${esc(rs[0].death_date)}, no growth.` : `Death assumed at the end of the year the client is ${esc(rs[0].ages.client)}, on each forecast's assumptions, in today's money.`) : ""}
+        ${rs[0] && !rs[0].pensions_counted ? " Pensions are outside the estate at this date." : ""}</p>`;
+    document.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => { open = +b.dataset.open; detail(); }));
+    chart("ihtCh", { type: "bar", data: { labels: rs.map((r) => r.plan_name), datasets: [
+        { label: gifts ? "IHT – death after 7 years" : "IHT", data: rs.map((r) => r.outcomes[0].total_tax), backgroundColor: "#8A1C3D" },
+        ...(gifts ? [{ label: "IHT – death within 7 years", data: rs.map((r) => r.outcomes[r.outcomes.length - 1].total_tax), backgroundColor: "#B39B5E" }] : [])] },
+      options: { indexAxis: "y", responsive: true, maintainAspectRatio: false, animation: false,
+        scales: { x: { ticks: { callback: (v) => gbp(v) } } }, plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${gbp2(c.raw)}` } }, legend: { position: "bottom" } },
+        onClick: (e, els) => { if (els.length) { open = els[0].index; detail(); } } } });
+    chart("ihtAge", { type: "line", data: { labels: res.by_age.map(([a]) => a), datasets: [{ label: "IHT", data: res.by_age.map(([, t]) => t), borderColor: "#8A1C3D", pointRadius: 0, fill: false }] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, scales: { x: { title: { display: true, text: "Client's age at death" } }, y: { min: 0, ticks: { callback: (v) => gbp(v) } } },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => gbp2(c.raw) } } } } });
+    detail();
+  }
+  function detail() {
+    const el = document.getElementById("ihtDetail"), r = res?.results[open ?? 0];
+    if (!r) { el.innerHTML = ""; return; }
+    const os = r.outcomes, row = (l, k, show = true) => (show || os.some((o) => Math.abs(o[k]) > 0.004)) ? `<tr><td>${l}</td>${os.map((o) => `<td class="num">${gbp2(o[k])}</td>`).join("")}</tr>` : "";
+    el.innerHTML = `<h2>${esc(r.plan_name)}${r.description ? " – " + esc(r.description) : ""}</h2>
+      <div class="grid2"><div><table><tr><th>${r.basis === "second_death" ? "On second death" : "On death"}</th>${os.map((o) => `<th class="num">${esc(o.label)}</th>`).join("")}</tr>
+        ${row("Gross assets in the estate", "gross_estate")}${row("Debts (e.g. mortgages)", "debts", false)}${row("Lifetime gifts", "gifts", false)}
+        ${row("Pension used for annuities (no value on death)", "annuitised", false)}${row("Left to spouse or charity", "exempt", false)}${row("Business / agricultural relief", "reliefs", false)}
+        ${row("Residence NRB lost to the taper", "rnrb_lost", false)}${row("Residence NRB used", "rnrb_used")}${row("NRB used by the estate", "nrb_used_by_estate")}
+        ${row("NRB used by failed gifts", "nrb_used_by_gifts", false)}${row("Remaining estate liable to IHT", "taxable_estate")}${row("IHT on the estate", "tax_on_estate")}
+        ${row("IHT on failed gifts", "tax_on_gifts", false)}${row("Taper relief on gifts", "taper_relief", false)}
+        <tr><td><b>IHT to pay</b></td>${os.map((o) => `<td class="num"><b>${gbp2(o.total_tax)}</b></td>`).join("")}</tr>
+        ${row("Passing to family", "passing_to_family")}</table></div>
+      <div><table><tr><th>Asset</th><th>IHT planning</th><th class="num">Value</th>${os.map((o) => `<th class="num">Liable${os.length > 1 ? " (" + esc(o.label.replace("Death ", "")) + ")" : ""}</th>`).join("")}</tr>
+        ${r.lines.map((l) => `<tr><td>${esc(l.name)}<br><span class="muted">${esc(l.category)} · ${esc(l.owner)}</span></td><td>${esc(IHT_PLANNING[l.planning] || l.planning)}</td>
+          <td class="num">${gbp2(l.value - l.debt)}</td>${l.liable.map((x) => `<td class="num">${gbp2(x)}</td>`).join("")}</tr>`).join("")}</table>
+        ${r.gifts.length ? `<h2 style="margin-top:12px">Gifts</h2><table>${r.gifts.map((g) => `<tr><td>${esc(g.name)}</td><td>${esc(g.gift_type.toUpperCase())}</td><td>${esc(g.when)}</td><td class="num">${gbp2(g.amount)}</td></tr>`).join("")}</table>` : ""}</div></div>`;
+  }
+  refresh();
+}
+
 // ---------------------------------------------------------------- audit
 async function auditView(cid) {
   const client = await api(`/api/clients/${cid}`);
   nav([["#/clients", "Clients", false], [`#/client/${cid}/plan/Baseline`, client.name, false],
-       [`#/client/${cid}/compare`, "Compare scenarios", false], [`#/client/${cid}/audit`, "Audit trail", true]]);
+       [`#/client/${cid}/compare`, "Compare scenarios", false], [`#/client/${cid}/iht`, "Inheritance tax", false], [`#/client/${cid}/audit`, "Audit trail", true]]);
   const entries = (await api(`/api/clients/${cid}/audit`)).reverse();
   const fmt = (v) => (typeof v === "number" && Math.abs(v) < 1 && v !== 0 ? pct(v) + "%" : esc(v ?? "–"));
   $app.innerHTML = `<h1>Audit trail: ${esc(client.name)}</h1><div class="panel"><table>

@@ -19,12 +19,12 @@ from dataclasses import dataclass, field
 LISTS = {
     "pots": "Account", "incomes": "Income", "expenses": "Spending", "contributions": "Contribution",
     "withdrawals": "Withdrawal", "events": "Life event", "one_off_charges": "One-off charge",
-    "assets": "Property / asset",
+    "assets": "Property / asset", "annuities": "Annuity purchase", "past_gifts": "Past gift",
 }
 # Single values (dotted paths) worth carrying across. The plan name never is.
 SECTIONS = ("client", "partner", "assumptions")
 SKIP = {"name"}
-SKIP_ASSUMPTIONS = {"atr_returns", "platforms", "tax_rules"}
+SKIP_ASSUMPTIONS = {"atr_returns", "platforms", "tax_rules", "iht"}
 
 LABELS = {
     "date_of_birth": "date of birth", "retirement_age": "retirement age", "state_pension_age": "State Pension age",

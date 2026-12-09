@@ -104,7 +104,7 @@ class _NumberedCanvas(rl_canvas.Canvas):
         super().save()
 
 
-def _furniture(client: str, prepared: str):
+def _furniture(client: str, prepared: str, title: str = "Financial forecast for"):
     def draw(c: rl_canvas.Canvas, doc) -> None:
         w, h = c._pagesize
         c.saveState()
@@ -112,7 +112,7 @@ def _furniture(client: str, prepared: str):
         c.drawImage(str(LOGO), MARGIN, h - 17 * mm, 11 * mm, 11 * mm, mask="auto", preserveAspectRatio=True)
         c.setFont("OpenSans-SemiBold", 9)
         c.setFillColor(BURGUNDY)
-        c.drawRightString(w - MARGIN, h - 12 * mm, f"Financial forecast for {client}")
+        c.drawRightString(w - MARGIN, h - 12 * mm, f"{title} {client}")
         c.setFont("OpenSans", 8)
         c.setFillColor(GREY)
         c.drawRightString(w - MARGIN, h - 15.5 * mm, f"Prepared {prepared}")

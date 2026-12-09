@@ -96,3 +96,30 @@ def test_report_downloads(client):
     wb = load_workbook(BytesIO(xlsx.content))
     assert [c.value for c in wb["Scenarios"]["A"]][3:5] == ["Baseline", "Inflation 4%"]
     assert client.post("/api/report/doc", json={"plan": plan}).status_code == 404
+
+
+def test_iht_screen_and_report(client):
+    client.post("/api/unlock", json={"passphrase": "a good passphrase"})
+    ff = to_dict(parse_cashcalc(SAMPLE.read_text()))
+    cid = client.post("/api/import/confirm", json={
+        "fact_find": ff, "atr": 6, "date_of_birth": "1965-01-07", "start_date": "2026-12-01"}).json()["id"]
+    plan = client.get(f"/api/clients/{cid}/plans/Baseline").json()["plan"]
+    plan["name"] = "Gift the ISA"
+    plan["events"].append({"name": "Gift to children", "kind": "gift", "amount": 50_000, "frequency": "one_off",
+                           "start_age": 61, "end_age": None, "inflation": None, "category": None,
+                           "pot_id": plan["pots"][-1]["id"]})
+    client.post(f"/api/clients/{cid}/plans", json={"plan": plan, "note": "gift scenario"})
+    body = {"plans": ["Baseline", "Gift the ISA"], "descriptions": {"Gift the ISA": "Gift £50k now"}}
+    r = client.post(f"/api/clients/{cid}/iht", json=body)
+    assert r.status_code == 200, r.text
+    base, gift = r.json()["results"]
+    assert base["outcomes"][0]["gross_estate"] > 0
+    assert [o["label"] for o in gift["outcomes"]] == ["Death after 7 years", "Death within 7 years"]
+    assert len(r.json()["by_age"]) > 30
+    settings = r.json()["settings"] | {"death_age": 80}
+    assert client.post(f"/api/clients/{cid}/iht/save", json={**body, "settings": settings}).status_code == 200
+    saved = client.get(f"/api/clients/{cid}/plans/Gift the ISA").json()["plan"]
+    assert saved["description"] == "Gift £50k now"
+    assert client.get(f"/api/clients/{cid}/plans/Baseline").json()["plan"]["assumptions"]["iht"]["death_age"] == 80
+    pdf = client.post(f"/api/clients/{cid}/iht/pdf", json=body)
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
