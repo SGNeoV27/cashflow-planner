@@ -13,11 +13,12 @@ from pathlib import Path
 from reportlab.graphics.charts.barcharts import VerticalBarChart
 from reportlab.graphics.shapes import STATE_DEFAULTS, Drawing, Polygon, Rect, String
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as rl_canvas
 from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Frame, Image, KeepTogether, NextPageTemplate,
@@ -130,14 +131,32 @@ def _furniture(client: str, prepared: str, title: str = "Financial forecast for"
 
 
 # --------------------------------------------------------------------------- building blocks
+def client_names(plan) -> str:
+    """Both clients' names for a joint case, e.g. "Alan & Beth Smith"."""
+    c, p = plan.client, plan.partner
+    if not p:
+        return c.name
+    cs, ps = c.name.split(), p.name.split()
+    if len(cs) > 1 and len(ps) > 1 and cs[-1] == ps[-1]:
+        return f"{' '.join(cs[:-1])} & {' '.join(ps[:-1])} {cs[-1]}"
+    return f"{c.name} & {p.name}"
+
+
 def _table(rows, widths, st, header_rows=1, right_from=1, zebra=True, font_pt=TABLE_PT, total_row=False):
-    """A styled table. Columns from ``right_from`` onwards are right-aligned (numbers)."""
+    """A styled table. Columns from ``right_from`` onwards are right-aligned (numbers).
+    Header text wraps onto two lines when a column is too narrow for it."""
+    head = {a: ParagraphStyle(f"th{a}", fontName="OpenSans-SemiBold", fontSize=font_pt, leading=font_pt + 2,
+                              textColor=colors.white, alignment=a) for a in (TA_LEFT, TA_RIGHT)}
     data = []
     for i, row in enumerate(rows):
         out = []
         for j, v in enumerate(row):
             if isinstance(v, (Paragraph, Image, Drawing)):
                 out.append(v)
+            elif i < header_rows and v != "" and widths and j < len(widths) and \
+                    stringWidth(str(v), "OpenSans-SemiBold", font_pt) > widths[j] - 8:
+                align = TA_RIGHT if right_from is not None and j >= right_from else TA_LEFT
+                out.append(Paragraph(str(v), head[align]))
             else:
                 out.append(str(v))
         data.append(out)
@@ -247,10 +266,9 @@ def _bar_chart(width, height, ages, series: list[tuple[str, list[float]]], title
 
 # --------------------------------------------------------------------------- sections
 def _cover(data: ReportData, st, width):
-    c = data.plan.client
     out = [Spacer(1, 35 * mm), Image(str(LOGO), 70 * mm, 70 * mm), Spacer(1, 18 * mm),
            Paragraph("Financial Forecast", st["cover_title"]),
-           Paragraph(f"Prepared for {c.name}", st["cover"]),
+           Paragraph(f"Prepared for {client_names(data.plan)}", st["cover"]),
            Paragraph(f"Plan: {data.plan.name}", st["cover"]),
            Paragraph(data.basis_label, st["cover"]),
            Paragraph(f"Prepared {data.prepared.day} {data.prepared:%B %Y}", st["cover"]),
@@ -269,7 +287,15 @@ def _summary(data: ReportData, st, width):
     else:
         headline = (f"Based on the assumptions in this report, your savings are forecast to run out at "
                     f"<b>age {run_out}</b>. After that, spending would need to be met from other sources.")
+    # Total assets come first: savings, plus property less any mortgage.
+    ages = [r.age for r in f.rows]
+    series = data.asset_series()
+    title = "Total assets at the end of each year, by age" + (
+        "" if data.assets_view == "total" else (" and type" if data.assets_view == "type" else " and account"))
+    if data.plan.assets:
+        title += " (property less mortgages)"
     return [Paragraph("Summary", st["h1"]), Paragraph(headline, st["body"]), Spacer(1, 4),
+            _bar_chart(width, 80 * mm, ages, series, title), Spacer(1, 6),
             _kpis(data, st, width), Spacer(1, 10),
             Paragraph("All figures are in today's money: future amounts have been reduced by the assumed rate of "
                       "inflation so they can be compared with prices now.", st["body"])]
@@ -281,6 +307,9 @@ def _assumptions(data: ReportData, st, width):
     rules = a.tax_rules
     rows = [["Assumption", "Value"],
             ["Client", f"{c.name}, born {c.date_of_birth.day} {c.date_of_birth:%B %Y} (age {data.age_now})"],
+            *([["Partner", f"{p.partner.name}, born {p.partner.date_of_birth.day} {p.partner.date_of_birth:%B %Y}"
+                + (f", planned retirement age {p.partner.retirement_age}" if p.partner.retirement_age else "")]]
+              if p.partner and p.partner.date_of_birth else []),
             ["Forecast basis", data.basis_text],
             ["Plan runs", f"From {p.start_date.day} {p.start_date:%b %Y} to age {a.end_age}"
                           + ("; the first year runs to your next birthday" if getattr(a, "part_first_year", True)
@@ -629,11 +658,11 @@ def render_pdf(data: ReportData) -> bytes:
     buf = BytesIO()
     doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=26 * mm,
                           bottomMargin=20 * mm, initialFontName="OpenSans", initialFontSize=BODY_PT,
-                          title=f"Financial forecast – {data.plan.client.name}",
+                          title=f"Financial forecast – {client_names(data.plan)}",
                           author=FIRM, subject=data.plan.name)
     pw, ph = A4
     lw, lh = landscape(A4)
-    furniture = _furniture(data.plan.client.name, f"{data.prepared.day} {data.prepared:%B %Y}")
+    furniture = _furniture(client_names(data.plan), f"{data.prepared.day} {data.prepared:%B %Y}")
     doc.addPageTemplates([
         PageTemplate("cover", [Frame(MARGIN, MARGIN, pw - 2 * MARGIN, ph - 2 * MARGIN, id="c")], pagesize=A4),
         PageTemplate("portrait", [Frame(MARGIN, 20 * mm, pw - 2 * MARGIN, ph - 46 * mm, id="p")],

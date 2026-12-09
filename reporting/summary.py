@@ -13,7 +13,11 @@ from datetime import date
 
 from cashflow_engine import Forecast, Plan, project
 from cashflow_engine.engine import age_on, gross_growth
-from cashflow_engine.models import ASSET_KINDS, CHARGE_KINDS, Frequency
+from cashflow_engine.models import ASSET_KINDS, CHARGE_KINDS, PROPERTY_KINDS, Frequency
+
+# Groups for the total assets chart's breakdown by type.
+POT_GROUPS = {"pension": "Pensions", "isa": "ISAs", "gia": "Investment accounts", "cash": "Cash",
+              "current_account": "Cash"}
 
 FREQ = {Frequency.ANNUAL: "a year", Frequency.MONTHLY: "a month", Frequency.WEEKLY: "a week",
         Frequency.ONE_OFF: "one-off"}
@@ -84,6 +88,35 @@ class ReportData:
     no_charges: Forecast
     scenarios: list[tuple[Plan, Forecast]] = field(default_factory=list)
     prepared: date = field(default_factory=date.today)
+    # How the total assets chart is split: "total", "type" (pensions, ISAs, cash,
+    # property...) or "account" (every account and property).
+    assets_view: str = "type"
+
+    def asset_series(self, view: str | None = None) -> list[tuple[str, list[float]]]:
+        """Total assets each year (savings plus property less mortgages), split for a chart."""
+        view = view or self.assets_view
+        rows, plan = self.forecast.rows, self.plan
+        pots = [(p.name, POT_GROUPS.get(p.type.value, "Other investments"), [max(0.0, r.pots[p.id].closing) for r in rows])
+                for p in plan.pots]
+        # Property less its own mortgage.
+        assets = [(x.name, "Home" if x.kind == "main_residence" else
+                   ("Other property" if x.kind in PROPERTY_KINDS else "Other assets"),
+                   [max(0.0, r.assets[x.id].closing - r.assets[x.id].mortgage) for r in rows])
+                  for x in plan.assets]
+        items = pots + assets
+        if view == "account":
+            out = [(n, v) for n, _, v in items]
+        elif view == "total":
+            out = [("Total assets", [sum(v[i] for _, _, v in items) for i in range(len(rows))])]
+        else:
+            groups: dict[str, list[float]] = {}
+            for _, g, v in items:
+                acc = groups.setdefault(g, [0.0] * len(rows))
+                for i, x in enumerate(v):
+                    acc[i] += x
+            order = list(POT_GROUPS.values()) + ["Other investments", "Home", "Other property", "Other assets"]
+            out = sorted(groups.items(), key=lambda kv: order.index(kv[0]))
+        return [(n, v) for n, v in out if any(abs(x) > 0.5 for x in v)] or out[:1]
 
     # ----------------------------------------------------------------- headline
     @property
@@ -274,10 +307,12 @@ class ReportData:
         return out
 
 
-def build(plan: Plan, scenarios: list[Plan] = (), prepared: date | None = None) -> ReportData:
+def build(plan: Plan, scenarios: list[Plan] = (), prepared: date | None = None,
+          assets_view: str = "type") -> ReportData:
     others = [(s, project(s)) for s in scenarios if s.name != plan.name]
     return ReportData(plan=plan, forecast=project(plan), no_charges=project(without_charges(plan)),
-                      scenarios=others, prepared=prepared or date.today())
+                      scenarios=others, prepared=prepared or date.today(),
+                      assets_view=assets_view if assets_view in ("total", "type", "account") else "type")
 
 
 __all__ = ["ReportData", "build", "money", "pct", "gross_growth"]

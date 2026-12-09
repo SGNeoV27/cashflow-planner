@@ -13,6 +13,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from .summary import ReportData
+from .pdf import client_names
 
 MONEY = '£#,##0;-£#,##0'
 PCT = '0.00%'
@@ -49,7 +50,7 @@ def render_xlsx(data: ReportData) -> bytes:
     wb.remove(wb.active)
     f, p = data.forecast, data.plan
 
-    _sheet(wb, "Summary", f"Financial forecast for {p.client.name} – {p.name}",
+    _sheet(wb, "Summary", f"Financial forecast for {client_names(p)} – {p.name}",
            [("Measure", None, 38), ("Value", None, 24)], [list(kv) for kv in data.key_figures()] + [
                ["Charges impact on final savings", round(data.charges_impact())],
                ["Prepared", f"{data.prepared:%d/%m/%Y}"]])

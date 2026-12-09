@@ -8,6 +8,9 @@ const pct = (v) => (v == null ? "" : +(v * 100).toFixed(4));
 const POT_TYPES = ["current_account", "cash", "isa", "gia", "pension", "other"];
 const POT_LABELS = { current_account: "Current account", cash: "Cash", isa: "ISA", gia: "GIA", pension: "Pension", other: "Other" };
 const FREQS = ["weekly", "monthly", "quarterly", "annual", "one_off"];
+const POT_GROUPS = { pension: "Pensions", isa: "ISAs", gia: "Investment accounts", cash: "Cash", current_account: "Cash" };
+const GROUP_ORDER = ["Pensions", "ISAs", "Investment accounts", "Cash", "Other investments", "Home", "Other property", "Other assets"];
+const PROPERTY_KINDS = ["main_residence", "second_home", "buy_to_let", "commercial", "land"];
 const ASSET_COLOURS = ["#6b4f3a", "#a67c52", "#c9a66b", "#8a7967", "#5c5346"];
 const COLOURS = ["#1f5f8b", "#3d9970", "#e0a030", "#8e5ea2", "#c0504d", "#4bacc6", "#7f7f7f", "#9bbb59"];
 
@@ -179,13 +182,14 @@ function reviewView() {
   $app.innerHTML = `<h1>Review ${ff.source === "template" ? "import" : "fact find"}: ${esc(c.name)}${ff.clients[1] ? " & " + esc(ff.clients[1].name) : ""}</h1>
   ${ff.warnings.length ? `<div class="warn"><b>Please check:</b><ul>${ff.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}
   <div class="grid2">
-    <div class="panel"><h2>Client</h2><div class="row">
-      <div><label>Name</label><input id="r_name" value="${esc(c.name)}"></div>
-      <div><label>Date of birth</label><input type="date" id="r_dob" value="${esc(c.date_of_birth || "")}" required></div>
-      <div><label>Retirement age</label><input type="number" id="r_ret" value="${esc(c.retirement_age ?? "")}"></div>
-      <div><label>Forecast start date</label><input type="date" id="r_start" value="${esc(fa.start_date || new Date().toISOString().slice(0, 10))}"></div></div>
-      <p class="muted">Source: ${esc(ff.source)}${ff.completed_on ? `, completed ${esc(ff.completed_on)}` : ""}.
-      ${c.health ? `Health: ${esc(c.health)}.` : ""} ${c.marital_status ? `Marital status: ${esc(c.marital_status)}.` : ""}</p>
+    <div class="panel"><h2>${ff.clients.length > 1 ? "Clients" : "Client"}</h2>
+      ${(ff.clients.length ? ff.clients.slice(0, 2) : [c]).map((p, i) => `<div class="row">
+      <div><label>${ff.clients.length > 1 ? (i ? "Client 2 (partner)" : "Client 1") : "Name"}</label><input id="r_name${i}" value="${esc(p.name)}"></div>
+      <div><label>Date of birth</label><input type="date" id="r_dob${i}" value="${esc(p.date_of_birth || "")}" required></div>
+      <div><label>Retirement age</label><input type="number" id="r_ret${i}" value="${esc(p.retirement_age ?? "")}"></div></div>
+      ${p.health || p.marital_status ? `<p class="muted" style="margin-top:0">${p.health ? `Health: ${esc(p.health)}.` : ""} ${p.marital_status ? `Marital status: ${esc(p.marital_status)}.` : ""}</p>` : ""}`).join("")}
+      <div class="row"><div><label>Forecast start date</label><input type="date" id="r_start" value="${esc(fa.start_date || new Date().toISOString().slice(0, 10))}"></div></div>
+      <p class="muted">Source: ${esc(ff.source)}${ff.completed_on ? `, completed ${esc(ff.completed_on)}` : ""}.</p>
       ${ff.objectives.length ? `<h2>Objectives</h2>${ff.objectives.map((o) => `<p>${esc(o)}</p>`).join("")}` : ""}
     </div>
     <div class="panel"><h2>Starting assumptions</h2>
@@ -216,14 +220,16 @@ function reviewView() {
   <p id="err" class="neg"></p><button id="ok">Create client and baseline forecast</button>`;
   document.getElementById("ok").onclick = async () => {
     const num = (sel) => Object.fromEntries([...document.querySelectorAll(`[${sel}]`)].map((i) => [i.getAttribute(sel), +i.value / 100]));
-    ff.clients[0].name = document.getElementById("r_name").value;
-    const ret = document.getElementById("r_ret").value; ff.clients[0].retirement_age = ret ? +ret : null;
+    ff.clients.slice(0, 2).forEach((p, i) => {
+      p.name = document.getElementById(`r_name${i}`).value;
+      const ret = document.getElementById(`r_ret${i}`).value; p.retirement_age = ret ? +ret : null;
+      p.date_of_birth = document.getElementById(`r_dob${i}`).value || null; });
     const defaults = { ...d, inflation: +document.getElementById("d_infl").value / 100, end_age: +document.getElementById("d_end").value,
       return_scenario: document.getElementById("d_sc").value };
     try {
       const r = await api("/api/import/confirm", { body: { fact_find: ff, defaults, atr: +document.getElementById("d_atr").value,
         basis: document.getElementById("d_basis").value,
-        date_of_birth: document.getElementById("r_dob").value || null, start_date: document.getElementById("r_start").value } });
+        date_of_birth: document.getElementById("r_dob0").value || null, start_date: document.getElementById("r_start").value } });
       sessionStorage.removeItem("review");
       location.hash = `#/client/${r.id}/plan/Baseline`;
     } catch (e) { document.getElementById("err").textContent = e.message; }
@@ -442,7 +448,8 @@ async function planView(cid, name) {
       </div>
       <div class="sticky">
         <div class="panel"><div class="kpis" id="kpis"></div>
-          <div class="tabs"><button data-ch="wealth" class="on">Total wealth</button><button data-ch="pension">Pensions</button><button data-ch="networth">Net worth</button><button data-ch="ie">Income vs expenditure</button></div>
+          <div class="tabs"><button data-ch="networth" class="on">Total assets</button><button data-ch="wealth">Savings</button><button data-ch="pension">Pensions</button><button data-ch="ie">Income vs expenditure</button>
+            <select id="chView" title="How to split the chart" style="width:auto;float:right;margin-top:2px"><option value="total">Total</option><option value="type">Breakdown by type</option><option value="account">Breakdown by account</option></select></div>
           <div class="chart"><canvas id="ch"></canvas></div>
           <p class="muted" style="font-size:12px;margin:6px 0 0">Click a year on the chart or in the table to see its figures.</p></div>
         <div class="panel" id="detail"><p class="muted">Select a year.</p></div>
@@ -617,9 +624,13 @@ async function planView(cid, name) {
   renderTab();
 
   // Forecast.
-  let chartMode = "wealth";
+  let chartMode = "networth", chartView = localStorage.getItem("chartView") || "type";
+  const chView = document.getElementById("chView");
+  chView.value = chartView;
+  chView.onchange = () => { chartView = chView.value; localStorage.setItem("chartView", chartView); drawChart(); };
   document.querySelectorAll("[data-ch]").forEach((b) => b.onclick = () => {
-    chartMode = b.dataset.ch; document.querySelectorAll("[data-ch]").forEach((x) => x.classList.toggle("on", x === b)); drawChart();
+    chartMode = b.dataset.ch; document.querySelectorAll("[data-ch]").forEach((x) => x.classList.toggle("on", x === b));
+    chView.style.visibility = chartMode === "ie" ? "hidden" : ""; drawChart();
   });
   function effectivePlan() {
     const p = JSON.parse(JSON.stringify(plan)), adj = +gAdj.value / 100;
@@ -670,21 +681,26 @@ async function planView(cid, name) {
     const f = forecast, labels = f.rows.map((r) => r.age);
     const ids = Object.keys(f.pot_names);
     let datasets, stacked = true, type = "line";
-    if (chartMode === "networth") {
-      const aids = Object.keys(f.asset_names || {});
-      datasets = [...ids.map((id, n) => ({ label: f.pot_names[id], data: f.rows.map((r) => Math.max(0, r.pots[id].closing)), fill: true,
-        backgroundColor: COLOURS[n % COLOURS.length] + "99", borderColor: COLOURS[n % COLOURS.length], pointRadius: 0, borderWidth: 1 })),
-        ...aids.map((id, n) => ({ label: f.asset_names[id], data: f.rows.map((r) => r.assets[id].closing), fill: true,
-          backgroundColor: ASSET_COLOURS[n % ASSET_COLOURS.length] + "cc", borderColor: ASSET_COLOURS[n % ASSET_COLOURS.length], pointRadius: 0, borderWidth: 1 }))];
-      if (f.rows.some((r) => r.liabilities > 0))
-        datasets.push({ label: "Mortgages", data: f.rows.map((r) => -r.liabilities), fill: true, backgroundColor: "#7f7f7f88", borderColor: "#7f7f7f", pointRadius: 0 });
-      if (f.rows.some((r) => r.overdraft > 0))
-        datasets.push({ label: "Shortfall", data: f.rows.map((r) => -r.overdraft), fill: true, backgroundColor: "#b3261e88", borderColor: "#b3261e", pointRadius: 0 });
-    } else if (chartMode === "wealth" || chartMode === "pension") {
-      const show = chartMode === "pension" ? ids.filter((id) => f.pot_types[id] === "pension") : ids;
-      datasets = show.map((id, n) => ({ label: f.pot_names[id], data: f.rows.map((r) => Math.max(0, r.pots[id].closing)), fill: true,
-        backgroundColor: COLOURS[n % COLOURS.length] + "cc", borderColor: COLOURS[n % COLOURS.length], pointRadius: 0, borderWidth: 1 }));
-      if (chartMode === "wealth" && f.rows.some((r) => r.overdraft > 0))
+    if (chartMode !== "ie") {
+      // Items: [name, group, values]; property is shown less its own mortgage.
+      const potIds = chartMode === "pension" ? ids.filter((id) => f.pot_types[id] === "pension") : ids;
+      const items = potIds.map((id) => [f.pot_names[id], POT_GROUPS[f.pot_types[id]] || "Other investments", f.rows.map((r) => Math.max(0, r.pots[id].closing))]);
+      if (chartMode === "networth")
+        for (const id of Object.keys(f.asset_names || {}))
+          items.push([f.asset_names[id], f.asset_kinds[id] === "main_residence" ? "Home" : (PROPERTY_KINDS.includes(f.asset_kinds[id]) ? "Other property" : "Other assets"),
+            f.rows.map((r) => Math.max(0, r.assets[id].closing - (r.assets[id].mortgage || 0)))]);
+      let series;
+      if (chartView === "account") series = items.map(([n, g, v]) => [n, v, g]);
+      else if (chartView === "total") series = [[chartMode === "networth" ? "Total assets" : chartMode === "pension" ? "Total pensions" : "Total savings",
+        f.rows.map((_, i) => items.reduce((a, it) => a + it[2][i], 0)), "Total"]];
+      else { const groups = {};
+        for (const [, g, v] of items) { groups[g] = groups[g] || v.map(() => 0); v.forEach((x, i) => (groups[g][i] += x)); }
+        series = GROUP_ORDER.filter((g) => groups[g]).map((g) => [g, groups[g], g]); }
+      let np = 0, na = 0;
+      datasets = series.map(([label, data, g]) => { const prop = ["Home", "Other property", "Other assets"].includes(g);
+        const col = g === "Total" ? "#8A1C3D" : prop ? ASSET_COLOURS[na++ % ASSET_COLOURS.length] : COLOURS[np++ % COLOURS.length];
+        return { label, data, fill: true, backgroundColor: col + "cc", borderColor: col, pointRadius: 0, borderWidth: 1 }; });
+      if (chartMode !== "pension" && f.rows.some((r) => r.overdraft > 0))
         datasets.push({ label: "Shortfall", data: f.rows.map((r) => -r.overdraft), fill: true, backgroundColor: "#b3261e88", borderColor: "#b3261e", pointRadius: 0 });
     } else {
       type = "bar"; stacked = false;
@@ -705,7 +721,7 @@ async function planView(cid, name) {
       ctx.restore(); } };
     chart("ch", { type, data: { labels, datasets }, plugins: [eventLines], options: {
       responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: "index", intersect: false },
-      scales: { x: { stacked, title: { display: true, text: "Age" } }, y: { stacked, ticks: { callback: (v) => gbp(v) } } },
+      scales: { x: { stacked, title: { display: true, text: "Age" } }, y: { stacked, beginAtZero: true, ticks: { callback: (v) => gbp(v) } } },
       plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${gbp(c.raw)}` } }, legend: { position: "bottom", labels: { boxWidth: 12 } } },
       onClick: (e, els) => { if (els.length) selectYear(els[0].index); } } });
   }
@@ -784,7 +800,7 @@ async function planView(cid, name) {
       msg("Preparing the " + ({ pdf: "PDF report", xlsx: "Excel export", datasheet: "data sheet" }[fmt]) + "…");
       const p = effectivePlan(); p.name = name;
       const res = await fetch(`/api/report/${fmt}`, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan: p, client_id: cid }) });
+        body: JSON.stringify({ plan: p, client_id: cid, assets_view: chartView }) });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
       const blob = await res.blob();
       const cd = res.headers.get("Content-Disposition") || "";

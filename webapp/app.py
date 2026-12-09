@@ -27,6 +27,7 @@ from fact_find_import.to_plan import to_plan
 from cashflow_engine.models import IHTSettings
 from fact_find_import.template import make_template
 from reporting import build, build_iht, render_data_pdf, render_iht_pdf, render_pdf, render_xlsx
+from reporting.pdf import client_names
 
 STATIC = Path(__file__).parent / "static"
 DEFAULT_DB = Path(os.environ.get("CASHFLOW_DB", Path.home() / "CashflowPlanner" / "clients.db"))
@@ -319,7 +320,7 @@ def report(fmt: str, body: dict = Body(...)):
         s = store()
         others = [s.load_plan(cid, n) for n in s.plan_names(cid) if n != plan.name]
     render, mime = REPORT_TYPES[fmt]
-    content = render(build(plan, others))
+    content = render(build(plan, others, assets_view=body.get("assets_view") or "type"))
     safe = "".join(ch for ch in f"{plan.client.name} {plan.name}" if ch.isalnum() or ch in " -_").strip()
     filename = f"Forecast - {safe or 'client'} - {date.today():%Y-%m-%d}.{fmt}"
     return Response(content, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
@@ -360,7 +361,7 @@ def confirm_import(body: dict = Body(...)):
         raise HTTPException(400, str(e))
     warnings = [w for w in ff.warnings if not (body.get("date_of_birth") and "date of birth" in w)]
     s = store()
-    cid = s.create_client(plan.client.name, {
+    cid = s.create_client(client_names(plan), {
         "source": ff.source, "atr": body.get("atr") or defaults.default_atr, "completed_on": str(ff.completed_on or ""),
         "objectives": ff.objectives, "notes": ff.notes,
         "other_assets": to_dict(ff.other_assets), "warnings": warnings,

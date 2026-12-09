@@ -143,7 +143,9 @@ def test_couple_report_shows_household_and_each_persons_tax():
     assert set(r0.tax_by_person) == {"client", "partner"}
     assert r0.income_tax == pytest.approx(sum(p["income_tax"] for p in r0.tax_by_person.values()))
     text = "\n".join(p.extract_text() for p in PdfReader(BytesIO(render_pdf(data))).pages)
+    text = " ".join(text.split())  # headings can wrap onto two lines
     assert "Household income tax" in text and "Sam's tax" in text
+    assert "Prepared for Sample Client & Sam Partner" in text
     assert money(r0.tax_by_person["partner"]["income_tax"]) in text
     ws = load_workbook(BytesIO(render_xlsx(data)))["Year by year"]
     header = [c.value for c in ws[3]]
@@ -180,3 +182,18 @@ def test_data_sheet_lists_inputs_and_assumptions():
     for want in ("Client data and assumptions", "Sample Client", "Stocks and shares ISA", "Family home",
                  "Living costs", "New car", "Inflation", "Withdrawal order", "IHT bands"):
         assert want in text, want
+
+
+def test_total_assets_chart_views():
+    from test_iht import couple
+    data = build(couple(), prepared=date(2027, 1, 1))
+    total = data.asset_series("total")
+    by_type = dict(data.asset_series("type"))
+    by_account = data.asset_series("account")
+    assert total[0][0] == "Total assets" and total[0][1][0] == pytest.approx(2_400_000)
+    assert list(by_type) == ["Pensions", "ISAs", "Cash", "Home", "Other property"]
+    assert by_type["Pensions"][0] == pytest.approx(400_000) and by_type["Home"][0] == pytest.approx(1_000_000)
+    assert len(by_account) == 6
+    for view in ("total", "type", "account"):
+        data.assets_view = view
+        assert render_pdf(data)[:4] == b"%PDF"
