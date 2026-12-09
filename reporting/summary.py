@@ -13,7 +13,7 @@ from datetime import date
 
 from cashflow_engine import Forecast, Plan, project
 from cashflow_engine.engine import age_on, gross_growth
-from cashflow_engine.models import CHARGE_KINDS, Frequency
+from cashflow_engine.models import ASSET_KINDS, CHARGE_KINDS, Frequency
 
 FREQ = {Frequency.ANNUAL: "a year", Frequency.MONTHLY: "a month", Frequency.WEEKLY: "a week",
         Frequency.ONE_OFF: "one-off"}
@@ -125,6 +125,8 @@ class ReportData:
             ("Total tax-free cash taken", money(t["tax_free_cash"])),
             ("Total charges", money(t["charges"])),
             ("Total life event costs", money(t["events"])),
+            *([("Net worth today (incl. property)", money(f.rows[0].net_worth_start)),
+               (f"Net worth at age {f.final_age}", money(f.final_net_worth))] if self.plan.assets and f.rows else []),
         ]
 
     # ----------------------------------------------------------------- pots
@@ -142,6 +144,27 @@ class ReportData:
                         "value": p.value, "basis": basis, "gross": r["gross"], "charges": r["charges"],
                         "net": r["net"], "fixed": r["fixed_fees"], "managed": p.managed, "platform": p.platform,
                         "runs_out": self.forecast.pot_depletion_age(p.id)})
+        return out
+
+    # ----------------------------------------------------------------- property
+    def asset_rows(self) -> list[dict]:
+        f = self.forecast
+        out = []
+        for x in self.plan.assets:
+            first = f.rows[0].assets.get(x.id) if f.rows else None
+            plans = []
+            if x.buy_age is not None:
+                plans.append(f"Buy at {x.buy_age}" + (f" from {self.pot_name(x.buy_pot_id)}" if x.buy_pot_id else ""))
+            if x.sell_age is not None:
+                sold = next((r.assets[x.id] for r in f.rows if r.assets[x.id].sold), None)
+                plans.append(f"Sell at {x.sell_age}" + (f", net proceeds {money(sold.proceeds)}" if sold else ""))
+            if x.mortgage:
+                plans.append(f"Mortgage {money(x.mortgage)}" + (f" repaid by {x.mortgage_end_age}" if x.mortgage_end_age
+                                                              else " (interest-only)"))
+            out.append({"id": x.id, "name": x.name, "kind": ASSET_KINDS.get(x.kind, x.kind), "value": x.value,
+                        "share": x.share, "owned": x.owned_value if first is None else (first.opening or x.owned_value),
+                        "growth": "With inflation" if x.growth_rate is None else pct(x.growth_rate, 1) + " a year",
+                        "plans": "; ".join(plans)})
         return out
 
     def atr_label(self, atr: int) -> str:

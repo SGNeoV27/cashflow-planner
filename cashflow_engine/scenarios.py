@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass, field
 
-from .models import Contribution, Expense, Income, LifeEvent, OneOffCharge, Plan, Withdrawal
+from .models import Asset, Contribution, Expense, Income, LifeEvent, OneOffCharge, Plan, Withdrawal
 
 
 @dataclass
@@ -25,6 +25,8 @@ class Scenario:
     add_withdrawals: list[Withdrawal] = field(default_factory=list)
     add_one_off_charges: list[OneOffCharge] = field(default_factory=list)
     add_events: list[LifeEvent] = field(default_factory=list)
+    add_assets: list[Asset] = field(default_factory=list)
+    asset_overrides: dict[str, dict] = field(default_factory=dict)  # {asset_id: {"sell_age": 75}}
     remove_items: list[str] = field(default_factory=list)  # names of incomes/expenses/etc. to drop
     withdrawal_order: list[str] | None = None
     # Add this to every pot's growth rate (e.g. -0.02 for "returns 2% lower").
@@ -43,6 +45,12 @@ class Scenario:
                 if not hasattr(pot, key):
                     raise AttributeError(f"Unknown pot field {key!r}")
                 setattr(pot, key, value)
+        for asset_id, changes in self.asset_overrides.items():
+            asset = plan.asset(asset_id)
+            for key, value in changes.items():
+                if not hasattr(asset, key):
+                    raise AttributeError(f"Unknown asset field {key!r}")
+                setattr(asset, key, value)
         if self.growth_adjustment:
             from .engine import gross_growth
             for pot in plan.pots:
@@ -58,6 +66,7 @@ class Scenario:
         plan.withdrawals += copy.deepcopy(self.add_withdrawals)
         plan.one_off_charges += copy.deepcopy(self.add_one_off_charges)
         plan.events += copy.deepcopy(self.add_events)
+        plan.assets += copy.deepcopy(self.add_assets)
         if self.withdrawal_order is not None:
             plan.withdrawal_order = list(self.withdrawal_order)
         return plan

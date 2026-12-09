@@ -24,7 +24,9 @@ from fact_find_import import read_fact_find
 from fact_find_import.factfind import FactFind
 from fact_find_import.reader import UnknownFormat
 from fact_find_import.to_plan import to_plan
-from reporting import build, render_pdf, render_xlsx
+from cashflow_engine.models import IHTSettings
+from fact_find_import.template import make_template
+from reporting import build, build_iht, render_data_pdf, render_iht_pdf, render_pdf, render_xlsx
 
 STATIC = Path(__file__).parent / "static"
 DEFAULT_DB = Path(os.environ.get("CASHFLOW_DB", Path.home() / "CashflowPlanner" / "clients.db"))
@@ -52,6 +54,9 @@ def forecast_json(plan) -> dict:
         "pot_names": {p.id: p.name for p in plan.pots},
         "pot_types": {p.id: p.type.value for p in plan.pots},
         "pot_rates": f.pot_rates,
+        "asset_names": {x.id: x.name for x in plan.assets},
+        "asset_kinds": {x.id: x.kind for x in plan.assets},
+        "final_net_worth": f.final_net_worth,
         "totals": f.totals(),
         "rows": to_dict(f.rows),
     }
@@ -220,6 +225,60 @@ def audit(cid: str):
     return to_dict(store().audit_trail(cid))
 
 
+# -- inheritance tax ----------------------------------------------------------
+def _iht_inputs(cid: str, body: dict):
+    s = store()
+    names = body.get("plans") or s.plan_names(cid)
+    plans = [s.load_plan(cid, n) for n in names]
+    if not plans:
+        raise HTTPException(400, "Choose at least one forecast")
+    for p in plans:
+        d = (body.get("descriptions") or {}).get(p.name)
+        if d is not None:
+            p.description = d
+    settings = from_dict(IHTSettings, body["settings"]) if body.get("settings") else plans[0].assumptions.iht
+    return plans, settings
+
+
+@app.post("/api/clients/{cid}/iht")
+def iht(cid: str, body: dict = Body(...)):
+    """IHT on each chosen forecast, on the same settings, for the IHT screen."""
+    plans, settings = _iht_inputs(cid, body)
+    try:
+        d = build_iht(plans, settings)
+    except (KeyError, ValueError, TypeError) as e:
+        raise HTTPException(400, f"Could not value the estate: {e}")
+    return {"settings": to_dict(settings), "results": to_dict(d.results), "by_age": d.by_age,
+            "descriptions": {p.name: p.description for p in plans}}
+
+
+@app.post("/api/clients/{cid}/iht/save")
+def save_iht(cid: str, body: dict = Body(...)):
+    """Keep the IHT settings with the Baseline and each forecast's description."""
+    s = store()
+    settings = from_dict(IHTSettings, body["settings"])
+    for n in s.plan_names(cid):
+        p = s.load_plan(cid, n)
+        d = (body.get("descriptions") or {}).get(n, p.description)
+        changed = d != p.description or (n == "Baseline" and p.assumptions.iht != settings)
+        if changed:
+            p.description = d
+            if n == "Baseline":
+                p.assumptions.iht = settings
+            s.save_plan(cid, p, body.get("note") or "Inheritance tax settings")
+    return {"ok": True}
+
+
+@app.post("/api/clients/{cid}/iht/pdf")
+def iht_pdf(cid: str, body: dict = Body(...)):
+    plans, settings = _iht_inputs(cid, body)
+    content = render_iht_pdf(build_iht(plans, settings, adviser=body.get("adviser") or None))
+    safe = "".join(ch for ch in plans[0].client.name if ch.isalnum() or ch in " -_").strip()
+    filename = f"IHT scenarios - {safe or 'client'} - {date.today():%Y-%m-%d}.pdf"
+    return Response(content, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
 # -- forecasting ------------------------------------------------------------
 @app.post("/api/project")
 def run_forecast(plan: dict = Body(...)):
@@ -240,12 +299,16 @@ REPORT_TYPES = {
 def report(fmt: str, body: dict = Body(...)):
     """The PDF report or Excel export for the plan on screen. With a client id,
     the client's other saved plans are included as scenarios to compare."""
-    if fmt not in REPORT_TYPES:
+    if fmt not in REPORT_TYPES and fmt != "datasheet":
         raise HTTPException(404, "Unknown report type")
     try:
         plan = plan_from_dict(body["plan"])
     except Exception as e:  # noqa: BLE001 - shown to the adviser
         raise HTTPException(400, f"Plan is not valid: {e}")
+    if fmt == "datasheet":
+        safe = "".join(ch for ch in f"{plan.client.name} {plan.name}" if ch.isalnum() or ch in " -_").strip()
+        return Response(render_data_pdf(plan), media_type="application/pdf", headers={
+            "Content-Disposition": f'attachment; filename="Data and assumptions - {safe} - {date.today():%Y-%m-%d}.pdf"'})
     others = []
     cid = body.get("client_id")
     if cid:
@@ -258,11 +321,18 @@ def report(fmt: str, body: dict = Body(...)):
     return Response(content, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
+@app.get("/api/import/template")
+def import_template():
+    """The blank standard Excel import template."""
+    return Response(make_template(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="Cashflow import template.xlsx"'})
+
+
 @app.post("/api/import")
 async def import_pdf(file: UploadFile = File(...)):
     store()  # must be unlocked
     # The PDF is written to a private temporary file and deleted straight after reading.
-    fd, tmp = tempfile.mkstemp(suffix=".pdf")
+    fd, tmp = tempfile.mkstemp(suffix=".xlsx" if (file.filename or "").lower().endswith(".xlsx") else ".pdf")
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(await file.read())
@@ -291,5 +361,6 @@ def confirm_import(body: dict = Body(...)):
         "objectives": ff.objectives, "notes": ff.notes,
         "other_assets": to_dict(ff.other_assets), "warnings": warnings,
     })
-    s.save_plan(cid, plan, f"Imported from {ff.source} fact find")
+    s.save_plan(cid, plan, "Imported from the Excel import template" if ff.source == "template"
+                else f"Imported from {ff.source} fact find")
     return {"id": cid}

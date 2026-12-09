@@ -367,7 +367,8 @@ def parse_cashcalc(text: str) -> FactFind:
                     value = money(r.get("Current Value"))
                     orig = (r.get("Original Value") or "").split(" ")[0]
                     if value is not None:
-                        ff.other_assets.append(FFAsset(r.get("Description", ""), value, money(orig)))
+                        ff.other_assets.append(FFAsset(r.get("Description", ""), value, money(orig),
+                                                       owner=r.get("Owner") or None))
         elif title in ("Loans & Mortgages", "Mortgages", "Protection Policies"):
             for _, header, rows in _split_tables(body, "Type" if title != "Mortgages" else "Description"):
                 for r in _Table(header).rows(rows):

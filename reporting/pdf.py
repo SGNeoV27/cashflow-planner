@@ -104,7 +104,7 @@ class _NumberedCanvas(rl_canvas.Canvas):
         super().save()
 
 
-def _furniture(client: str, prepared: str):
+def _furniture(client: str, prepared: str, title: str = "Financial forecast for"):
     def draw(c: rl_canvas.Canvas, doc) -> None:
         w, h = c._pagesize
         c.saveState()
@@ -112,7 +112,7 @@ def _furniture(client: str, prepared: str):
         c.drawImage(str(LOGO), MARGIN, h - 17 * mm, 11 * mm, 11 * mm, mask="auto", preserveAspectRatio=True)
         c.setFont("OpenSans-SemiBold", 9)
         c.setFillColor(BURGUNDY)
-        c.drawRightString(w - MARGIN, h - 12 * mm, f"Financial forecast for {client}")
+        c.drawRightString(w - MARGIN, h - 12 * mm, f"{title} {client}")
         c.setFont("OpenSans", 8)
         c.setFillColor(GREY)
         c.drawRightString(w - MARGIN, h - 15.5 * mm, f"Prepared {prepared}")
@@ -336,6 +336,34 @@ def _investments(data: ReportData, st, width):
     out += [Spacer(1, 10), _bar_chart(width, 80 * mm, ages, series, "Savings at the end of each year, by age", markers)]
     if markers:
         out.append(Paragraph("Triangles above the bars mark years with a life event.", st["small"]))
+    return out
+
+
+def _property(data: ReportData, st, width):
+    if not data.plan.assets:
+        return []
+    rows = [["Property / asset", "Type", "Value", "Share", "Your share", "Growth", "Plans"]]
+    items = data.asset_rows()
+    for r in items:
+        rows.append([Paragraph(r["name"], st["cell"]), Paragraph(r["kind"], st["cell"]), money(r["value"]),
+                     pct(r["share"], 0), money(r["value"] * r["share"]), Paragraph(r["growth"], st["cell"]),
+                     Paragraph(r["plans"] or "–", st["cell"])])
+    rows.append(["Total", "", "", "", money(sum(r["value"] * r["share"] for r in items)), "", ""])
+    widths = [w * width for w in (0.2, 0.14, 0.12, 0.07, 0.12, 0.12, 0.23)]
+    t = _table(rows, widths, st, right_from=None, total_row=True)
+    t.setStyle(TableStyle([("ALIGN", (2, 0), (4, -1), "RIGHT")]))
+    f = data.forecast
+    ages = [r.age for r in f.rows]
+    series = [("Savings and investments", [max(0.0, r.savings_end) for r in f.rows])]
+    series += [(x.name, [r.assets[x.id].closing for r in f.rows]) for x in data.plan.assets]
+    out = [CondPageBreak(110 * mm), Paragraph("Your property and other assets", st["h1"]),
+           Paragraph("These are not drawn on to pay for spending in the forecast, but they are part of your wealth "
+                     "and your estate. Values are in today's money; any mortgage is taken off for net worth.",
+                     st["body"]), t, Spacer(1, 10),
+           _bar_chart(width, 75 * mm, ages, series, "Net worth: savings plus property, by age")]
+    if any(r.liabilities for r in f.rows):
+        out.append(Paragraph("The chart shows gross values; outstanding mortgages are deducted in the net worth "
+                             "column of the year-by-year table.", st["small"]))
     return out
 
 
@@ -565,12 +593,14 @@ YEAR_COLUMNS = [
 
 
 def _year_table(data: ReportData, st, width):
+    cols = YEAR_COLUMNS + ([("Property less mortgage", lambda r: money(r.asset_value - r.liabilities)),
+                            ("Net worth", lambda r: money(r.net_worth))] if data.plan.assets else [])
     head_style = ParagraphStyle("yh", parent=st["cell"], fontName="OpenSans-SemiBold", fontSize=WIDE_TABLE_PT,
                                 leading=WIDE_TABLE_PT * 1.2, textColor=colors.white, alignment=TA_RIGHT)
-    rows = [[Paragraph(name.replace("-", ""), head_style) for name, _ in YEAR_COLUMNS]]
+    rows = [[Paragraph(name.replace("-", ""), head_style) for name, _ in cols]]
     for r in data.forecast.rows:
-        rows.append([fn(r) for _, fn in YEAR_COLUMNS])
-    widths = [0.055, 0.04] + [(1 - 0.095) / (len(YEAR_COLUMNS) - 2)] * (len(YEAR_COLUMNS) - 2)
+        rows.append([fn(r) for _, fn in cols])
+    widths = [0.055, 0.04] + [(1 - 0.095) / (len(cols) - 2)] * (len(cols) - 2)
     t = _table(rows, [w * width for w in widths], st, right_from=0, font_pt=WIDE_TABLE_PT)
     return [Paragraph("Year-by-year cashflow", st["h1"]),
             Paragraph("Each plan year runs from one birthday to the next; the first year is a part year. "
@@ -617,6 +647,7 @@ def render_pdf(data: ReportData) -> bytes:
     story += _summary(data, st, width)
     story += _assumptions(data, st, width)
     story += [PageBreak()] + _investments(data, st, width)
+    story += _property(data, st, width)
     story += _charges(data, st, width)
     story += _income_spending(data, st, width)
     story += _tax(data, st, width)
