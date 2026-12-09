@@ -48,6 +48,45 @@ What the app does:
 - **Audit trail:** every save is kept as a new version. Each entry records
   what changed, your note, and the effect on savings at the end of the plan.
 
+## The Windows program
+
+The app can also run as an ordinary Windows program, in its own window
+instead of a browser. It needs no Python install. Client records are the same
+encrypted file, `%USERPROFILE%\CashflowPlanner\clients.db`, and the program
+only listens on this computer (127.0.0.1).
+
+**Installing it**
+
+1. On GitHub, open **Actions → Windows app**, pick the latest green run and
+   download the `Cashflow-Planner-Windows-…` file under **Artifacts**. (For a
+   tagged version, use the **Releases** page instead.)
+2. Unzip it and double-click `Cashflow-Planner-Setup-<version>.exe`. It installs
+   for your Windows user only, so it does not need administrator rights.
+3. The program is not code-signed yet, so Windows may say *"Windows protected
+   your PC"*. Click **More info → Run anyway**.
+4. Start it from the Start menu or the desktop shortcut. Reports and the import
+   template open a *Save As* box.
+
+Uninstalling (Settings → Apps) removes the program but never the client
+records. The portable `.zip` in the same download runs without installing:
+unzip it and double-click `Cashflow Planner.exe`. If something goes wrong,
+the log is in `%USERPROFILE%\CashflowPlanner\logs\desktop.log`.
+
+**Building it** happens automatically on GitHub (`.github/workflows/windows-app.yml`)
+for every change to `main`, and on a version tag such as `v0.2.0`, which also
+publishes a Release. To build by hand on a Windows PC with Python 3.12:
+
+```bat
+python -m pip install .[desktop] pyinstaller
+pyinstaller --noconfirm packaging\windows\cashflow_planner.spec
+"dist\Cashflow Planner\Cashflow Planner.exe" --check
+```
+
+The last line is a self-test: it starts the app without a window, fetches the
+pages and renders a sample report from the made-up plan in `examples/`.
+Then `iscc packaging\windows\installer.iss` (Inno Setup 6) makes the installer.
+You can also open the window from source with `python -m webapp.desktop`.
+
 ## The calculation engine
 
 > Forecasts are illustrations based on assumptions, not guarantees.
