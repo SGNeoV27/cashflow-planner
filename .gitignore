@@ -10,3 +10,7 @@ clients/
 # Generated reports
 /*.pdf
 /*.xlsx
+
+# Windows program build output
+/build/
+/dist/

@@ -1,0 +1,117 @@
+# Builds the Windows program (Cashflow Planner.exe) and its installer.
+#
+# - Every push to main (or a pull request) that touches the app builds it and
+#   keeps the installer as a downloadable build artifact for 30 days.
+# - Pushing a version tag such as v0.2.0 also publishes the installer on the
+#   repository's Releases page.
+# - It can be run by hand from the Actions tab ("Run workflow").
+#
+# No client data is involved: the build only uses the code and the made-up
+# sample plan in examples/.
+
+name: Windows app
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md"]
+  pull_request:
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write  # only used to publish a Release for a version tag
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[dev,desktop]" "pyinstaller>=6.10"
+
+      - name: Run the calculation tests
+        run: python -m pytest -q
+
+      - name: Work out the version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") { $v = "${{ github.ref_name }}".TrimStart("v") }
+          else { $v = (Select-String -Path pyproject.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Build the program
+        run: pyinstaller --noconfirm packaging/windows/cashflow_planner.spec
+
+      - name: Self-test the packaged program
+        shell: pwsh
+        env:
+          CASHFLOW_HOME: ${{ runner.temp }}\cfhome
+          CASHFLOW_DB: ${{ runner.temp }}\cfhome\test.db
+        run: |
+          $exe = "dist\Cashflow Planner\Cashflow Planner.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--check" -Wait -PassThru
+          Get-Content "$env:CASHFLOW_HOME\logs\desktop.log"
+          if ($p.ExitCode -ne 0) { throw "Self-test failed with exit code $($p.ExitCode)" }
+
+      - name: Open the window and check it starts
+        shell: pwsh
+        env:
+          CASHFLOW_HOME: ${{ runner.temp }}\cfhome2
+          CASHFLOW_DB: ${{ runner.temp }}\cfhome2\test.db
+        run: |
+          $p = Start-Process -FilePath "dist\Cashflow Planner\Cashflow Planner.exe" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 1
+            if ($p.HasExited) { break }
+            try { $ok = (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/ -TimeoutSec 2).StatusCode -eq 200 } catch {}
+          }
+          Start-Sleep -Seconds 5
+          $alive = -not $p.HasExited
+          if ($alive) { Stop-Process -Id $p.Id -Force }
+          if (Test-Path "$env:CASHFLOW_HOME\logs\desktop.log") { Get-Content "$env:CASHFLOW_HOME\logs\desktop.log" }
+          if (-not $ok) { throw "The app did not answer on 127.0.0.1:8765" }
+          if (-not $alive) { throw "The window closed by itself (exit code $($p.ExitCode))" }
+          "Window opened and app answered."
+
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          } else { $iscc = $iscc.Source }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" packaging\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          Compress-Archive -Path "dist\Cashflow Planner" -DestinationPath "dist\Cashflow-Planner-portable-${{ steps.ver.outputs.version }}.zip"
+          Get-ChildItem dist -File | Format-Table Name, @{n="MB";e={[math]::Round($_.Length/1MB,1)}}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cashflow-Planner-Windows-${{ steps.ver.outputs.version }}
+          path: |
+            dist/Cashflow-Planner-Setup-*.exe
+            dist/Cashflow-Planner-portable-*.zip
+          retention-days: 30
+          compression-level: 0
+
+      - name: Publish a release (version tags only)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create "${{ github.ref_name }}" (Get-ChildItem dist\Cashflow-Planner-Setup-*.exe).FullName (Get-ChildItem dist\Cashflow-Planner-portable-*.zip).FullName --title "Cashflow Planner ${{ steps.ver.outputs.version }}" --notes "Windows installer. Download Cashflow-Planner-Setup-${{ steps.ver.outputs.version }}.exe and double-click it."
