@@ -1,4 +1,4 @@
-# Cashflow Planner
+# Footes Cashflow Forecast & IHT
 
 A lifetime cashflow forecasting tool for UK financial planning, built for
 Footes Financial Planning UK. It is in early development.
@@ -58,9 +58,9 @@ only listens on this computer (127.0.0.1).
 **Installing it**
 
 1. On GitHub, open **Actions → Windows app**, pick the latest green run and
-   download the `Cashflow-Planner-Windows-…` file under **Artifacts**. (For a
+   download the `Footes-Cashflow-Forecast-IHT-Windows-…` file under **Artifacts**. (For a
    tagged version, use the **Releases** page instead.)
-2. Unzip it and double-click `Cashflow-Planner-Setup-<version>.exe`. It installs
+2. Unzip it and double-click `Footes-Cashflow-Forecast-IHT-Setup-<version>.exe`. It installs
    for your Windows user only, so it does not need administrator rights.
 3. The program is not code-signed yet, so Windows may say *"Windows protected
    your PC"*. Click **More info → Run anyway**.
@@ -69,7 +69,7 @@ only listens on this computer (127.0.0.1).
 
 Uninstalling (Settings → Apps) removes the program but never the client
 records. The portable `.zip` in the same download runs without installing:
-unzip it and double-click `Cashflow Planner.exe`. If something goes wrong,
+unzip it and double-click `Footes Cashflow Forecast and IHT.exe`. If something goes wrong,
 the log is in `%USERPROFILE%\CashflowPlanner\logs\desktop.log`.
 
 **Building it** happens automatically on GitHub (`.github/workflows/windows-app.yml`)
@@ -79,7 +79,7 @@ publishes a Release. To build by hand on a Windows PC with Python 3.12:
 ```bat
 python -m pip install .[desktop] pyinstaller
 pyinstaller --noconfirm packaging\windows\cashflow_planner.spec
-"dist\Cashflow Planner\Cashflow Planner.exe" --check
+"dist\Footes Cashflow Forecast and IHT\Footes Cashflow Forecast and IHT.exe" --check
 ```
 
 The last line is a self-test: it starts the app without a window, fetches the

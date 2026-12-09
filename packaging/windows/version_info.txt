@@ -1,15 +1,15 @@
-# Windows file properties for Cashflow Planner.exe (PyInstaller version file).
+# Windows file properties for Footes Cashflow Forecast and IHT.exe (PyInstaller version file).
 VSVersionInfo(
   ffi=FixedFileInfo(filevers=(0, 1, 0, 0), prodvers=(0, 1, 0, 0), mask=0x3f, flags=0x0,
                     OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable("080904B0", [
       StringStruct("CompanyName", "Footes Financial Planning"),
-      StringStruct("FileDescription", "Cashflow Planner"),
+      StringStruct("FileDescription", "Footes Cashflow Forecast & IHT"),
       StringStruct("FileVersion", "0.1.0"),
-      StringStruct("InternalName", "Cashflow Planner"),
-      StringStruct("OriginalFilename", "Cashflow Planner.exe"),
-      StringStruct("ProductName", "Cashflow Planner"),
+      StringStruct("InternalName", "Footes Cashflow Forecast & IHT"),
+      StringStruct("OriginalFilename", "Footes Cashflow Forecast and IHT.exe"),
+      StringStruct("ProductName", "Footes Cashflow Forecast & IHT"),
       StringStruct("ProductVersion", "0.1.0"),
     ])]),
     VarFileInfo([VarStruct("Translation", [2057, 1200])]),

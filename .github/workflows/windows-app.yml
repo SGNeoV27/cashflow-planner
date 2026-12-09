@@ -1,4 +1,4 @@
-# Builds the Windows program (Cashflow Planner.exe) and its installer.
+# Builds the Windows program (Footes Cashflow Forecast and IHT.exe) and its installer.
 #
 # - Every push to main (or a pull request) that touches the app builds it and
 #   keeps the installer as a downloadable build artifact for 30 days.
@@ -60,7 +60,7 @@ jobs:
           CASHFLOW_HOME: ${{ runner.temp }}\cfhome
           CASHFLOW_DB: ${{ runner.temp }}\cfhome\test.db
         run: |
-          $exe = "dist\Cashflow Planner\Cashflow Planner.exe"
+          $exe = "dist\Footes Cashflow Forecast and IHT\Footes Cashflow Forecast and IHT.exe"
           $p = Start-Process -FilePath $exe -ArgumentList "--check" -Wait -PassThru
           Get-Content "$env:CASHFLOW_HOME\logs\desktop.log"
           if ($p.ExitCode -ne 0) { throw "Self-test failed with exit code $($p.ExitCode)" }
@@ -71,7 +71,7 @@ jobs:
           CASHFLOW_HOME: ${{ runner.temp }}\cfhome2
           CASHFLOW_DB: ${{ runner.temp }}\cfhome2\test.db
         run: |
-          $p = Start-Process -FilePath "dist\Cashflow Planner\Cashflow Planner.exe" -PassThru
+          $p = Start-Process -FilePath "dist\Footes Cashflow Forecast and IHT\Footes Cashflow Forecast and IHT.exe" -PassThru
           $ok = $false
           for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
             Start-Sleep -Seconds 1
@@ -96,15 +96,15 @@ jobs:
           } else { $iscc = $iscc.Source }
           & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" packaging\windows\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-          Compress-Archive -Path "dist\Cashflow Planner" -DestinationPath "dist\Cashflow-Planner-portable-${{ steps.ver.outputs.version }}.zip"
+          Compress-Archive -Path "dist\Footes Cashflow Forecast and IHT" -DestinationPath "dist\Footes-Cashflow-Forecast-IHT-portable-${{ steps.ver.outputs.version }}.zip"
           Get-ChildItem dist -File | Format-Table Name, @{n="MB";e={[math]::Round($_.Length/1MB,1)}}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Cashflow-Planner-Windows-${{ steps.ver.outputs.version }}
+          name: Footes-Cashflow-Forecast-IHT-Windows-${{ steps.ver.outputs.version }}
           path: |
-            dist/Cashflow-Planner-Setup-*.exe
-            dist/Cashflow-Planner-portable-*.zip
+            dist/Footes-Cashflow-Forecast-IHT-Setup-*.exe
+            dist/Footes-Cashflow-Forecast-IHT-portable-*.zip
           retention-days: 30
           compression-level: 0
 
@@ -114,4 +114,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create "${{ github.ref_name }}" (Get-ChildItem dist\Cashflow-Planner-Setup-*.exe).FullName (Get-ChildItem dist\Cashflow-Planner-portable-*.zip).FullName --title "Cashflow Planner ${{ steps.ver.outputs.version }}" --notes "Windows installer. Download Cashflow-Planner-Setup-${{ steps.ver.outputs.version }}.exe and double-click it."
+          gh release create "${{ github.ref_name }}" (Get-ChildItem dist\Footes-Cashflow-Forecast-IHT-Setup-*.exe).FullName (Get-ChildItem dist\Footes-Cashflow-Forecast-IHT-portable-*.zip).FullName --title "Footes Cashflow Forecast & IHT ${{ steps.ver.outputs.version }}" --notes "Windows installer. Download Footes-Cashflow-Forecast-IHT-Setup-${{ steps.ver.outputs.version }}.exe and double-click it."

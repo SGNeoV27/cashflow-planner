@@ -26,7 +26,7 @@ from pathlib import Path
 
 import uvicorn
 
-APP_NAME = "Cashflow Planner"
+APP_NAME = "Footes Cashflow Forecast & IHT"
 PREFERRED_PORT = 8765
 HOME = Path(os.environ.get("CASHFLOW_HOME", Path.home() / "CashflowPlanner"))
 log = logging.getLogger("cashflow.desktop")

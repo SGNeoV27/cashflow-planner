@@ -8,17 +8,19 @@
 
 [Setup]
 AppId={{6C1E3B0A-5F4E-4C8B-9E58-3B2C8F1D7A41}
-AppName=Cashflow Planner
+AppName=Footes Cashflow Forecast & IHT
 AppVersion={#AppVersion}
 AppPublisher=Footes Financial Planning
-DefaultDirName={localappdata}\Programs\Cashflow Planner
-DefaultGroupName=Cashflow Planner
+DefaultDirName={localappdata}\Programs\Footes Cashflow Forecast and IHT
+DefaultGroupName=Footes Cashflow Forecast & IHT
 DisableProgramGroupPage=yes
+UsePreviousAppDir=no
+UsePreviousGroup=no
 PrivilegesRequired=lowest
 OutputDir=..\..\dist
-OutputBaseFilename=Cashflow-Planner-Setup-{#AppVersion}
+OutputBaseFilename=Footes-Cashflow-Forecast-IHT-Setup-{#AppVersion}
 SetupIconFile=icon.ico
-UninstallDisplayIcon={app}\Cashflow Planner.exe
+UninstallDisplayIcon={app}\Footes Cashflow Forecast and IHT.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -29,14 +31,21 @@ ArchitecturesInstallIn64BitMode=x64compatible
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
 
 [Files]
-Source: "..\..\dist\Cashflow Planner\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\dist\Footes Cashflow Forecast and IHT\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Cashflow Planner"; Filename: "{app}\Cashflow Planner.exe"
-Name: "{userdesktop}\Cashflow Planner"; Filename: "{app}\Cashflow Planner.exe"; Tasks: desktopicon
+Name: "{group}\Footes Cashflow Forecast & IHT"; Filename: "{app}\Footes Cashflow Forecast and IHT.exe"
+Name: "{userdesktop}\Footes Cashflow Forecast & IHT"; Filename: "{app}\Footes Cashflow Forecast and IHT.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Cashflow Planner.exe"; Description: "Open Cashflow Planner now"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Footes Cashflow Forecast and IHT.exe"; Description: "Open Footes Cashflow Forecast && IHT now"; Flags: nowait postinstall skipifsilent
 
 ; Client records live in %USERPROFILE%\CashflowPlanner and are never removed
 ; by uninstalling, so an upgrade or reinstall keeps every client.
+
+[InstallDelete]
+; Shortcuts from the earlier "Cashflow Planner" name, so upgrading leaves one of each.
+Type: files; Name: "{userdesktop}\Cashflow Planner.lnk"
+Type: files; Name: "{userprograms}\Cashflow Planner\Cashflow Planner.lnk"
+Type: dirifempty; Name: "{userprograms}\Cashflow Planner"
+Type: filesandordirs; Name: "{localappdata}\Programs\Cashflow Planner"
